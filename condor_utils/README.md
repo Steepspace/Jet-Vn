@@ -60,8 +60,8 @@ python3 utils.py f4a -i files/run3auau/runs.list --calib files/calibrations.txt 
 
 ---
 
-## 4. Jet Analysis (`jetAnav3`, `jetDijet`, `jetJES`)
-Runs the `Jet-Anav3` / `Jet-Dijet` / `Jet-JES` binaries (`macros/analysis/`) over the TTree files produced by the `f4a` step.
+## 4. Jet Analysis (`jetAnav3`, `jetDijet`, `jetV2`, `jetJES`)
+Runs the `Jet-Anav3` / `Jet-Dijet` / `Jet-V2` / `Jet-JES` binaries (`macros/analysis/`) over the TTree files produced by the `f4a` step. `jetV2` (jet v2 scalar product with the sEPD, `tasks/jet-v2-sp.md`) takes only `-i2/--calo-mbd-list` and `--sigma-cut`; it applies no jet pT cut (`-j` is ignored).
 
 **Usage:**
 ```bash

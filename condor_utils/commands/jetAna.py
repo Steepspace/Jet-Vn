@@ -73,6 +73,8 @@ def run_jet_jobs(args, version):
         manager.add_file_to_check(args.calo_mbd_list)
         if args.timing_corr_file:
             manager.add_file_to_check(args.timing_corr_file)
+    elif version == "jetV2":
+        manager.add_file_to_check(args.calo_mbd_list)
     elif version == "jetJES":
         # MC without a data run (p+p, HIJING embedded, MB HIJING) has no Calo-MBD selection
         mc_only = args.pp or args.hijing or args.mb
@@ -116,6 +118,11 @@ def run_jet_jobs(args, version):
         init_log['Sigma Cut'] = args.sigma_cut
         init_log['Dijet pT_sub Min'] = f"R = 0.2: {args.pt_sub_min_r02} GeV, R = 0.3: {args.pt_sub_min_r03} GeV (raw)"
         init_log['Timing Correction File'] = Path(args.timing_corr_file).resolve() if args.timing_corr_file else "Not Provided (no corrected timing hists)"
+    elif version == "jetV2":
+        # no jet pT cut in the binary: every stored jet (calibrated pT >= 10 GeV in the trees) is filled
+        del init_log['Jet pT Min']
+        init_log['Calo-MBD List'] = Path(args.calo_mbd_list).resolve()
+        init_log['Sigma Cut'] = args.sigma_cut
     elif version == "jetJES":
         # the jet pT is not cut on, the response is filled for every matched truth jet
         del init_log['Jet pT Min']
@@ -239,6 +246,9 @@ def run_jet_jobs(args, version):
         timing_corr = str(Path(args.timing_corr_file).resolve()) if args.timing_corr_file else "none"
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.jet_pt_raw_min} {args.sigma_cut} {args.pt_sub_min_r02} {args.pt_sub_min_r03} {timing_corr}"
         queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
+    elif version == "jetV2":
+        arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.sigma_cut}"
+        queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
     elif version == "jetJES":
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output $(lead_truth_pt_min) $(lead_truth_pt_max) {args.sigma_cut} $(sample) {jes_mode(args)} {args.dump_pt_min}"
         queue_arg = "input_tree_list,input_calo_mbd,lead_truth_pt_min,lead_truth_pt_max,sample from jobs.list"
@@ -252,6 +262,9 @@ def jetAnav3_jobs(args):
 
 def jetDijet_jobs(args):
     run_jet_jobs(args, "jetDijet")
+
+def jetV2_jobs(args):
+    run_jet_jobs(args, "jetV2")
 
 def jetJES_jobs(args):
     run_jet_jobs(args, "jetJES")
@@ -300,6 +313,17 @@ def setup_jetAna_subparsers(subparsers):
     jetDijet.add_argument('--pt-sub-min-r03', type=float, default=21.5, help='Dijet selection of the timing and jet pT hists, R = 0.3: raw pT_sub >= this (the 0-20%% cut of the purity scan). Default: 21.5 [GeV]')
     jetDijet.add_argument('--timing-corr-file', type=str, default=None, help='Leading jet timing correction: f(x) per radius and centrality range, fitted to the dijet sample (files/calib/timing_dijet_fit_iternf.csv, from plot_jet_dijet_timing.py --write-calib). Fills the h2LeadTimeOHCalFrac_<r>_<dijet|incl>_*_corr hists and the corrected time vs pT hists h2LeadTimeCorrPt_<r>_<dijet|lead>_* and h2JetTimeCorrPt_<r>_<dijet|all>_*. (Optional)')
     jetDijet.set_defaults(func=jetDijet_jobs)
+
+    jetV2 = subparsers.add_parser('jetV2', help='jetV2 condor jobs (jet v2 scalar product with the sEPD, iter / iternf R = 0.2 / 0.3; tasks/jet-v2-sp.md).')
+    add_common_args(jetV2, "V2")
+    add_build_args(jetV2)
+    jetV2.add_argument('-i2', '--calo-mbd-list', '--event-qa-list', dest='calo_mbd_list', type=str, required=True, help='List of Calo-MBD / Event QA files (one <run>.root per run).')
+    jetV2.add_argument('--sigma-cut', type=float, default=3.5, help='Calo-MBD consistency cut in sigma. Default: 3.5')
+    # Jet-V2 links only ROOT, so the worker needs no local install (--myinstall PATH still overrides)
+    jetV2.set_defaults(func=jetV2_jobs, myinstall='none')
+    for action in jetV2._actions:  # pylint: disable=protected-access
+        if action.dest == 'myinstall':
+            action.help = 'Local install directory sourced via setup_local.sh, or "none". Default: none (Jet-V2 links only ROOT).'
 
     jetJES = subparsers.add_parser('jetJES', help='jetJES condor jobs (data+MC overlay, p+p MC or HIJING embedded MC JES, all pT-hat samples of the input list in one submission).')
     add_common_args(jetJES, "JES")
