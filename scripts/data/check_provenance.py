@@ -31,6 +31,13 @@ made with different ones. INPUT-ONLY does not fail the check (exit code) unless 
 Opening the files is what takes the time (~0.1 s per file, little CPU), so many more workers
 than cores are fine (--jobs). The CDB is queried once per tag check, limited by --cdb-jobs.
 
+Each call of a binary costs ~0.8 s CPU of ROOT start-up, which dominates for one-file runs (e.g.
+2700 per-run merged files: 7 min -> well under a minute). So runs that are a single group are
+checked together, up to --batch-files files per call: check_provenance only compares entries of
+the same timestamp, so a batch gives the same answer for each run. Runs named in a difference (or
+any batch that cannot be attributed: bad files, mixed global tags, a timestamp that is no run of
+the batch) are checked again one by one, so their results and logs are as without batching.
+
 Output (--outdir, default: provenance/ next to the file list):
   logs/<group>.log     commands and full output of each group
   logs/cross_group.log the comparison between groups
@@ -323,6 +330,102 @@ def check_group(group, args, bins, cdb_sem, yaml_dir):
     return res
 
 
+def make_batches(groups, batch_files, jobs):
+    """
+    Work items: lists of groups checked in one call. Only groups that are the only group of their
+    run are batched (chunks of a run, overlay samples of one run and MC stay single, they are
+    compared with each other afterwards). Batch size: enough batches to keep all workers busy,
+    at most batch_files files.
+    """
+    per_run = Counter(g.run for g in groups if g.run)
+    batchable = [g for g in groups if g.run and per_run[g.run] == 1]
+    single = [[g] for g in groups if not (g.run and per_run[g.run] == 1)]
+    if batch_files <= 1 or len(batchable) < 2:
+        return [[g] for g in groups]
+    nfiles = sum(len(g.files) for g in batchable)
+    size = max(1, min(batch_files, -(-nfiles // jobs)))
+    batches, current, n = [], [], 0
+    for g in batchable:
+        if current and n + len(g.files) > size:
+            batches.append(current)
+            current, n = [], 0
+        current.append(g)
+        n += len(g.files)
+    if current:
+        batches.append(current)
+    return batches + single
+
+
+def check_batch(batch, idx, args, bins, cdb_sem, yaml_dir, log_dir):
+    """Check several runs in one call; runs that need a closer look are checked one by one."""
+    if len(batch) == 1:
+        return [check_group(batch[0], args, bins, cdb_sem, yaml_dir)]
+    bname = f"batch_{idx:04d}"
+    files = [f for g in batch for f in g.files]
+    by_ts = {int(g.run): g for g in batch}
+    verbose = ["-v"] if args.verbose else []
+    log = [f"batch of {len(batch)} runs: {' '.join(g.name for g in batch)}"]
+    redo = set()
+    redo_all = None
+
+    def attribute(timestamps, why):
+        nonlocal redo_all
+        for ts in timestamps:
+            g = by_ts.get(int(ts))
+            if g is None:
+                redo_all = redo_all or f"{why} at timestamp {ts}, which is no run of the batch"
+            else:
+                redo.add(g.name)
+
+    cmd = [bins["check_provenance"], "-t", args.tree, *verbose, *files]
+    rc, out = run(cmd, args.timeout)
+    log += [f"$ {cmd_text(cmd, len(files))}", out]
+    payloads, tags = parse_provenance(out)
+    if rc not in (0, 1) or (rc == 1 and not payloads):
+        redo_all = f"check_provenance exit code {rc}"
+    elif re.search(r"\(\d+\)", tags):
+        redo_all = "several global tags"
+    else:
+        attribute({ts for ts, _ in payloads}, "difference")
+
+    if args.tag and not redo_all:
+        cmd = [bins["cdb-frozen-tag-check"], "-t", args.tree, *(["-i"] if args.tag_input else []), *verbose, args.tag, *files]
+        with cdb_sem:
+            rc_tag, out = run(cmd, args.timeout)
+        log += [f"$ {cmd_text(cmd, len(files))}", out]
+        tag_ts = {m.group(2) for line in out.splitlines() if (m := RE_TAG_PAYLOAD.match(line))}
+        if rc_tag not in (0, 1) or (rc_tag == 1 and not tag_ts):
+            redo_all = f"cdb-frozen-tag-check exit code {rc_tag}"
+        else:
+            attribute(tag_ts, "tag mismatch")
+
+    if redo_all:
+        redo = {g.name for g in batch}
+        log.append(f"checking all runs one by one: {redo_all}")
+    elif redo:
+        log.append(f"checking one by one: {' '.join(sorted(redo, key=natural_key))}")
+    ok_groups = [g for g in batch if g.name not in redo]
+
+    ypath = ""
+    if yaml_dir and ok_groups:
+        ok_files = [f for g in ok_groups for f in g.files]
+        ypath = yaml_dir / f"{bname}.yaml"
+        cmd = [bins["extract-cdb-info"], "-t", args.tree, *(["-i"] if args.extract_input else []), "-o", str(ypath), *ok_files]
+        rc_y, out = run(cmd, args.timeout)
+        log += [f"$ {cmd_text(cmd, len(ok_files))}", out]
+        ypath = str(ypath) if rc_y == 0 else ""
+
+    (log_dir / f"{bname}.log").write_text("\n".join(log))
+    results = []
+    for g in batch:
+        if g.name in redo:
+            results.append(check_group(g, args, bins, cdb_sem, yaml_dir))
+        else:
+            results.append(Result(group=g, prov_status="OK", globaltags=tags, tag_status="OK" if args.tag else "-",
+                                  yaml=ypath, log=[f"OK, checked together with {len(batch) - 1} other runs: logs/{bname}.log"]))
+    return results
+
+
 def cross_group_check(results, args, bins, outdir):
     """
     Compare groups that share a timestamp with each other, through the first good file of every
@@ -383,6 +486,8 @@ def main():
                         help="with --extract: also list the payloads only carried in from the input DSTs (-i)")
     parser.add_argument("--strict-input", action="store_true",
                         help="INPUT-ONLY differences (only in payloads from the input DSTs) fail the check too")
+    parser.add_argument("--batch-files", type=int, default=200,
+                        help="max files per call when checking several single-group runs together (0: no batching)")
     parser.add_argument("-j", "--jobs", type=int, default=32, help="parallel groups (file-open bound, so > cores is fine)")
     parser.add_argument("--cdb-jobs", type=int, default=8, help="max parallel CDB queries for --tag")
     parser.add_argument("--timeout", type=int, default=1800, help="timeout per binary call [s]")
@@ -429,6 +534,11 @@ def main():
     print(f"{nfiles} files, {len(groups)} groups ({mode} mode, {nsamples} directories, {nruns} runs), "
           f"{min(sizes)}-{max(sizes)} files per group")
 
+    batches = make_batches(groups, args.batch_files, args.jobs)
+    nbatched = sum(len(b) for b in batches if len(b) > 1)
+    if nbatched:
+        print(f"{nbatched} runs checked together in {sum(len(b) > 1 for b in batches)} batches, {len(batches)} calls in all")
+
     if args.dry_run:
         for g in groups:
             print(f"  {g.name:>20}  {len(g.files):5d} files  {g.files[0]}")
@@ -458,16 +568,17 @@ def main():
     with tqdm(total=nfiles, unit="file", unit_scale=False, disable=args.no_progress, dynamic_ncols=True,
               bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} files [{elapsed}<{remaining}, {rate_fmt}]{postfix}") as bar, \
             ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(check_group, g, args, bins, cdb_sem, yaml_dir): len(g.files) for g in groups}
+        futures = {pool.submit(check_batch, b, i, args, bins, cdb_sem, yaml_dir, outdir / "logs"):
+                   sum(len(g.files) for g in b) for i, b in enumerate(batches)}
         for fut in as_completed(futures):
-            r = fut.result()
-            results.append(r)
-            (outdir / "logs" / f"{r.group.name}.log").write_text("\n".join(r.log))
-            if not r.ok(args.strict_input):
-                nfailed += 1
-                bar.set_postfix_str(f"{nfailed} groups with problems", refresh=False)
-                tqdm.write(f"  {r.group.name}: provenance {r.prov_status}, tag {r.tag_status}, "
-                           f"{len(r.bad_files)} bad files  -> logs/{r.group.name}.log")
+            for r in fut.result():
+                results.append(r)
+                (outdir / "logs" / f"{r.group.name}.log").write_text("\n".join(r.log))
+                if not r.ok(args.strict_input):
+                    nfailed += 1
+                    bar.set_postfix_str(f"{nfailed} groups with problems", refresh=False)
+                    tqdm.write(f"  {r.group.name}: provenance {r.prov_status}, tag {r.tag_status}, "
+                               f"{len(r.bad_files)} bad files  -> logs/{r.group.name}.log")
             bar.update(futures[fut])
 
     order = {g.name: i for i, g in enumerate(groups)}
