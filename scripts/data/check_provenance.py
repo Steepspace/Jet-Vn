@@ -21,6 +21,13 @@ Per group:
 A group whose check ends with exit code 2 (missing file / tree / branch) is retried one file at a
 time to find the bad files; the group is then checked again without them.
 
+check_provenance also compares the payloads only carried in from the input DSTs (the CDB payloads
+of the production that made the input DSTs), and has no switch for that. When it finds a
+difference, extract-cdb-info (which by default lists only what the jobs used) is asked which of
+the differing payloads the jobs themselves used. A difference only in payloads the jobs did not
+use is reported as INPUT-ONLY: the jobs ran with the same calibrations, but the input DSTs were
+made with different ones. INPUT-ONLY does not fail the check (exit code) unless --strict-input.
+
 Opening the files is what takes the time (~0.1 s per file, little CPU), so many more workers
 than cores are fine (--jobs). The CDB is queried once per tag check, limited by --cdb-jobs.
 
@@ -36,6 +43,7 @@ Exit code: 0 everything OK, 1 something differs or files are bad.
 Usage:
     python3 scripts/data/check_provenance.py /sphenix/user/anarde/sEPD-Study/f4a_bkgsub/11-26-26/tree.list
     python3 scripts/data/check_provenance.py LIST --tag ProdA_2024 --extract
+    python3 scripts/data/check_provenance.py LIST --tag ProdA_2024 --extract --extract-input   # full YAML, jobs-only tag check
     python3 scripts/data/check_provenance.py LIST --runs 72401 72038 -v
     python3 scripts/data/check_provenance.py MC.list --chunk-size 200
     python3 scripts/data/check_provenance.py OVERLAY.list --runs Jet10      # one overlay sample
@@ -62,6 +70,11 @@ BINARIES = ("check_provenance", "cdb-frozen-tag-check", "extract-cdb-info")
 # check_provenance output
 RE_PROV_PAYLOAD = re.compile(r"^timestamp (\d+), payload (\S+): ")
 RE_PROV_TAG = re.compile(r"^\s+cdb_globaltag:(.*)$")
+RE_PROV_COUNT = re.compile(r"^\s+\d+ entr(?:y|ies)\s+(.*)$")
+# extract-cdb-info YAML
+RE_YAML_TS = re.compile(r"^(\d+):")
+RE_YAML_TYPE = re.compile(r"^  (\S.*?):(?: (.*))?$")
+RE_YAML_ITEM = re.compile(r"^    - ")
 # cdb-frozen-tag-check output, e.g. "MBD_PILEUP @53756 (27 entries, from input DSTs)"
 RE_TAG_PAYLOAD = re.compile(r"^(\S+) @(\d+) \(")
 
@@ -77,8 +90,9 @@ class Group:
 @dataclass
 class Result:
     group: Group
-    prov_status: str = "-"  # OK / DIFFERENT / ERROR
-    prov_payloads: list = field(default_factory=list)
+    prov_status: str = "-"  # OK / DIFFERENT / INPUT-ONLY / ERROR
+    prov_payloads: list = field(default_factory=list)  # differing payloads the jobs used
+    input_payloads: list = field(default_factory=list)  # differing payloads only from the input DSTs
     globaltags: str = ""
     tag_status: str = "-"
     tag_payloads: list = field(default_factory=list)
@@ -86,11 +100,10 @@ class Result:
     yaml: str = ""
     log: list = field(default_factory=list)
 
-    @property
-    def ok(self):
+    def ok(self, strict_input=False):
         return (
             not self.bad_files
-            and self.prov_status == "OK"
+            and (self.prov_status == "OK" or (self.prov_status == "INPUT-ONLY" and not strict_input))
             and self.tag_status in ("-", "OK")
             and bool(self.group.files)
         )
@@ -103,8 +116,15 @@ STATUS = {0: "OK", 1: "DIFFERENT", 2: "ERROR"}
 
 
 def file_dir(path):
-    """The directory above tree/ (or the file's directory if it is not in tree/)."""
-    parent = Path(path).parent
+    """
+    The directory above tree/ (or the file's directory if it is not in tree/). A file named after
+    its run (merged per run, e.g. .../merged/output/67597.root) counts as its own directory
+    .../merged/output/67597, so it gets the run like a .../67597/tree/ directory would.
+    """
+    p = Path(path)
+    if p.stem.isdigit():
+        return str(p.parent / p.stem)
+    parent = p.parent
     return str(parent.parent if parent.name == "tree" else parent)
 
 
@@ -119,6 +139,7 @@ def make_groups(files, mode, chunk_size):
       data      .../11-26-26/72401/tree/...                 -> 72401         (run 72401)
       overlay   .../11-27-26-overlay-72955/Jet10/72955/tree -> Jet10/72955   (run 72955)
       MC        .../11-23-26-hijing-mb/MB/tree/...          -> MB            (no run)
+      per run   .../event_qa/11-26-26/merged/output/67597.root -> 67597      (run 67597)
     The run is the last part of the key if it is a number.
     run mode: one group per key, split into chunks only if it has more than chunk_size files.
     chunk mode: every key split into chunks of chunk_size.
@@ -171,12 +192,72 @@ def cmd_text(cmd, nfiles):
 
 
 def parse_provenance(out):
-    payloads = sorted({m.group(2) for line in out.splitlines() if (m := RE_PROV_PAYLOAD.match(line))})
+    """
+    Differing payloads {(timestamp, type): True if some entries do not have the type at all},
+    and the cdb_globaltag summary.
+    """
+    payloads = {}
     tags = ""
+    current = None
     for line in out.splitlines():
-        if m := RE_PROV_TAG.match(line):
-            tags = m.group(1).strip()
+        if m := RE_PROV_PAYLOAD.match(line):
+            current = (m.group(1), m.group(2))
+            payloads[current] = False
+        elif current and (m := RE_PROV_COUNT.match(line)):
+            payloads[current] = payloads[current] or m.group(1).strip() == "(missing)"
+        else:
+            current = None
+            if m := RE_PROV_TAG.match(line):
+                tags = m.group(1).strip()
     return payloads, tags
+
+
+def parse_yaml_counts(text):
+    """extract-cdb-info YAML -> {(timestamp, type): number of urls}"""
+    counts = {}
+    ts = key = None
+    for line in text.splitlines():
+        if m := RE_YAML_TS.match(line):
+            ts = m.group(1)
+        elif ts and (m := RE_YAML_TYPE.match(line)):
+            key = (ts, m.group(1).strip('"'))
+            counts[key] = 1 if m.group(2) else 0
+        elif key and RE_YAML_ITEM.match(line):
+            counts[key] += 1
+    return counts
+
+
+def classify_differences(files, payloads, bins, args):
+    """
+    Split the differing payloads of check_provenance into those the jobs used and those only
+    carried in from the input DSTs, using extract-cdb-info (jobs' payloads only, without -i).
+    A payload counts as input-only if the jobs did not use the type at all, or used a single url
+    for it and no entry lacks the type (an entry lacking a type the other jobs used would be a
+    real difference). Returns (used, input_only, log lines).
+    """
+    if not bins["extract-cdb-info"]:
+        return sorted({t for _, t in payloads}), [], ["extract-cdb-info not found: not classifying"]
+    cmd = [bins["extract-cdb-info"], "-t", args.tree, *files]
+    rc, out = run(cmd, args.timeout)
+    log = [f"$ {cmd_text(cmd, len(files))}  (payloads the jobs used, to classify the differences)"]
+    if rc != 0:
+        return sorted({t for _, t in payloads}), [], log + [out]
+    jobs = parse_yaml_counts(out)
+    used, input_only = set(), set()
+    for (ts, typ), missing in payloads.items():
+        n = jobs.get((ts, typ), 0)
+        if n == 0 or (n == 1 and not missing):
+            input_only.add(typ)
+        else:
+            used.add(typ)
+    input_only -= used
+    log.append(f"used by the jobs: {', '.join(sorted(used)) or '-'}; only from input DSTs: {', '.join(sorted(input_only)) or '-'}")
+    return sorted(used), sorted(input_only), log
+
+
+def prov_status(rc, used):
+    status = STATUS.get(rc, "ERROR")
+    return "INPUT-ONLY" if status == "DIFFERENT" and not used else status
 
 
 def parse_tag(out):
@@ -216,8 +297,11 @@ def check_group(group, args, bins, cdb_sem, yaml_dir):
     if not files:
         res.prov_status = "ERROR"
         return res
-    res.prov_status = STATUS.get(rc, "ERROR")
-    res.prov_payloads, res.globaltags = parse_provenance(out)
+    payloads, res.globaltags = parse_provenance(out)
+    if rc == 1 and payloads:
+        res.prov_payloads, res.input_payloads, log = classify_differences(files, payloads, bins, args)
+        res.log += log
+    res.prov_status = prov_status(rc, res.prov_payloads) if payloads else STATUS.get(rc, "ERROR")
 
     # 2. payloads against a global tag
     if args.tag:
@@ -231,7 +315,7 @@ def check_group(group, args, bins, cdb_sem, yaml_dir):
     # 3. payloads as YAML
     if yaml_dir:
         ypath = yaml_dir / f"{group.name}.yaml"
-        cmd = [bins["extract-cdb-info"], "-t", args.tree, *(["-i"] if args.tag_input else []), "-o", str(ypath), *files]
+        cmd = [bins["extract-cdb-info"], "-t", args.tree, *(["-i"] if args.extract_input else []), "-o", str(ypath), *files]
         rc, out = run(cmd, args.timeout)
         res.log += [f"$ {cmd_text(cmd, len(files))}", out]
         if rc == 0:
@@ -246,7 +330,7 @@ def cross_group_check(results, args, bins, outdir):
     the chunks of a run or MC sample, and the samples of one run (overlay Jet10/72955 vs
     Jet20/72955). All MC groups without a run directory are compared together (check_provenance
     still separates them by cdb_timestamp). Runs with a single group (plain data) need nothing.
-    Returns {label: (status, differing payloads, description)}.
+    Returns {label: (status, differing payloads used by the jobs, input-only payloads, description)}.
     """
     buckets = defaultdict(list)  # label -> groups
     for r in results:
@@ -263,9 +347,13 @@ def cross_group_check(results, args, bins, outdir):
         cmd = [bins["check_provenance"], "-t", args.tree, "-v", *reps]
         rc, out = run(cmd, args.timeout)
         payloads, _ = parse_provenance(out)
-        status[label] = (STATUS.get(rc, "ERROR"), payloads, desc)
         out_lines += [f"==== {label}: first file of each of {len(reps)} groups ({desc})",
                       f"$ {cmd_text(cmd, len(reps))}", out]
+        used, input_only = [], []
+        if rc == 1 and payloads:
+            used, input_only, log = classify_differences(reps, payloads, bins, args)
+            out_lines += log
+        status[label] = (prov_status(rc, used) if payloads else STATUS.get(rc, "ERROR"), used, input_only, desc)
     if out_lines:
         (outdir / "logs" / "cross_group.log").write_text("\n".join(out_lines))
     return status
@@ -288,9 +376,13 @@ def main():
     parser.add_argument("--runs", nargs="+", default=None, help="only these runs / samples / directory names (e.g. 72401, Jet10, Jet10/72955)")
     parser.add_argument("--skip-runs", nargs="+", default=[], help="skip these runs / samples")
     parser.add_argument("--tag", default=None, help="also check the payloads against this global tag (cdb-frozen-tag-check)")
-    parser.add_argument("-i", "--tag-input", action="store_true",
-                        help="with --tag/--extract: include payloads only carried in from the input DSTs")
+    parser.add_argument("--tag-input", action="store_true",
+                        help="with --tag: also check the payloads only carried in from the input DSTs (-i)")
     parser.add_argument("--extract", action="store_true", help="also write the payloads as YAML (extract-cdb-info) and merge them")
+    parser.add_argument("--extract-input", action="store_true",
+                        help="with --extract: also list the payloads only carried in from the input DSTs (-i)")
+    parser.add_argument("--strict-input", action="store_true",
+                        help="INPUT-ONLY differences (only in payloads from the input DSTs) fail the check too")
     parser.add_argument("-j", "--jobs", type=int, default=32, help="parallel groups (file-open bound, so > cores is fine)")
     parser.add_argument("--cdb-jobs", type=int, default=8, help="max parallel CDB queries for --tag")
     parser.add_argument("--timeout", type=int, default=1800, help="timeout per binary call [s]")
@@ -312,6 +404,8 @@ def main():
     missing = [b for b in needed if not bins[b]]
     if missing:
         sys.exit(f"cannot find {', '.join(missing)} (set up the sPHENIX environment or use --bindir)")
+    if not bins["extract-cdb-info"]:
+        print("warning: extract-cdb-info not found, differences cannot be classified as INPUT-ONLY")
 
     # files and groups
     listpath = Path(args.filelist)
@@ -369,7 +463,7 @@ def main():
             r = fut.result()
             results.append(r)
             (outdir / "logs" / f"{r.group.name}.log").write_text("\n".join(r.log))
-            if not r.ok:
+            if not r.ok(args.strict_input):
                 nfailed += 1
                 bar.set_postfix_str(f"{nfailed} groups with problems", refresh=False)
                 tqdm.write(f"  {r.group.name}: provenance {r.prov_status}, tag {r.tag_status}, "
@@ -392,11 +486,11 @@ def main():
 
     # summary.tsv and bad_files.list
     with open(outdir / "summary.tsv", "w") as f:
-        f.write("group\tsample\tnfiles\tnbad\tprovenance\tprov_payloads\ttag\ttag_payloads\tglobaltags\n")
+        f.write("group\tsample\tnfiles\tnbad\tprovenance\tprov_payloads\tinput_only_payloads\ttag\ttag_payloads\tglobaltags\n")
         for r in results:
             f.write("\t".join([
                 r.group.name, r.group.sample, str(len(r.group.files)), str(len(r.bad_files)),
-                r.prov_status, ",".join(r.prov_payloads) or "-",
+                r.prov_status, ",".join(r.prov_payloads) or "-", ",".join(r.input_payloads) or "-",
                 r.tag_status, ",".join(r.tag_payloads) or "-", r.globaltags or "-",
             ]) + "\n")
     bad_files = [f for r in results for f in r.bad_files]
@@ -418,7 +512,9 @@ def main():
             gt[t] += 1
     print("cdb_globaltag:        " + ", ".join(f"{t} ({n} groups)" for t, n in gt.most_common()))
 
-    for label, attr in (("differing payloads", "prov_payloads"), (f"payloads not matching {args.tag}", "tag_payloads")):
+    for label, attr in (("differing payloads (used by the jobs)", "prov_payloads"),
+                        ("differing payloads (only from input DSTs)", "input_payloads"),
+                        (f"payloads not matching {args.tag}", "tag_payloads")):
         cnt = Counter(p for r in results for p in getattr(r, attr))
         if cnt:
             print(f"{label}:")
@@ -426,16 +522,17 @@ def main():
                 print(f"  {p:40s} in {n} groups")
 
     cross_bad = False
-    for label, (st, payloads, what) in cross.items():
-        print(f"groups of {label} vs each other: {st} ({what})" + (f": {', '.join(payloads)}" if payloads else "")
+    for label, (st, used, input_only, what) in cross.items():
+        detail = "; ".join(x for x in (", ".join(used), (f"input only: {', '.join(input_only)}" if input_only else "")) if x)
+        print(f"groups of {label} vs each other: {st} ({what})" + (f": {detail}" if detail else "")
               + ("  -> logs/cross_group.log" if st != "OK" else ""))
-        cross_bad = cross_bad or st != "OK"
+        cross_bad = cross_bad or not (st == "OK" or (st == "INPUT-ONLY" and not args.strict_input))
 
     if args.extract and (outdir / "cdb.yaml").exists():
         print(f"payloads:             {outdir}/cdb.yaml")
     print(f"per group:            {outdir}/summary.tsv")
 
-    all_ok = all(r.ok for r in results) and not cross_bad
+    all_ok = all(r.ok(args.strict_input) for r in results) and not cross_bad
     print("OK" if all_ok else "PROBLEMS FOUND")
     return 0 if all_ok else 1
 
