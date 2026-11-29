@@ -4,7 +4,9 @@ Compares the jet energy scale (JES) and resolution (JER) of three samples, one s
   overlay: data + PYTHIA8 overlay made with --do-flow 0 (run 72955, Jet10 / Jet20, 0-60%)
   hijing:  PYTHIA8 embedded in HIJING (run 31, 0-60%)
   pp:      pure PYTHIA8 p+p MC (run 28)
-All with the iterative no-flow subtraction (iternf; --ue).
+All with the iterative no-flow subtraction (iternf; --ue), plus
+  pp_unsub: the same p+p MC with unsubtracted jets (the unsub rows of the p+p table; --no-pp-unsub drops it), the cleanest
+            closure test of the eta-binned JES, which was derived on unsubtracted p+p jets.
 
 It reads the jes_table.csv written by plot_jet_jes_overlay.py for each sample (--mode overlay / hijing / pp), so it
 uses the same fits: JES = Gaussian mean of pT_reco / pT_truth, JER = sigma / mean, in truth-pT bins, raw pT and the stored
@@ -41,12 +43,20 @@ SAMPLES = {
     "overlay": {"mode": "overlay", "label": "Data + PYTHIA8 overlay", "color": "black", "marker": "o"},
     "hijing": {"mode": "hijing", "label": "PYTHIA8 + HIJING", "color": "#d95f02", "marker": "^"},
     "pp": {"mode": "pp", "label": "PYTHIA8 p+p", "color": "#1f77b4", "marker": "s"},
+    # fixed subtraction method (not --ue), read from the p+p table
+    "pp_unsub": {"mode": "pp", "table": "pp", "ue": "unsub", "label": "PYTHIA8 p+p, unsubtracted", "color": "#17becf", "marker": "D"},
 }
-OFFSETS = {"overlay": 0.0, "hijing": -0.35, "pp": 0.35}  # x offsets [GeV] so the error bars don't overlap
+OFFSETS = {"overlay": 0.0, "hijing": -0.35, "pp": 0.35, "pp_unsub": 0.7}  # x offsets [GeV] so the error bars don't overlap
+SHORT = {"overlay": "Overlay", "hijing": "HIJING", "pp": "p+p", "pp_unsub": "p+p unsub"}
 FLOAT_COLUMNS = ["pt_lo", "pt_hi", "mu", "mu_err", "sigma", "sigma_err", "mean", "mean_err", "n_eff"]
 KINDS = {"jes": JES_YLABEL, "jer": JER_YLABEL}
 # mid, fwd and the eta-inclusive incl (mid + fwd) rows of jes_table.csv
 ALL_REGIONS = {**REGIONS, **INCL_REGION}
+
+
+def sample_ue(sample, ue):
+    """Subtraction method of a sample's rows: its own fixed one (pp_unsub), else --ue."""
+    return SAMPLES[sample].get("ue", ue)
 
 
 def sample_label(sample, with_run=True):
@@ -136,17 +146,17 @@ def plot_samples(series, ref, r_jet, ue, info, ylabel, ratio_label, with_one, pt
     plt.close(fig)
 
 
-def plot_cent_grid(tables, r_jet, ue, calib, region, pt_trust_min, out_path, save_pdf):
-    """JES vs truth pT of the overlay and HIJING in each centrality class, with p+p (all events) as the reference in every panel."""
+def plot_cent_grid(tables, refs, r_jet, ue, calib, region, pt_trust_min, out_path, save_pdf):
+    """JES vs truth pT of the overlay and HIJING in each centrality class, with the p+p samples in refs (all events) in every panel."""
     hep.style.use("ATLAS")
     cent_classes = MODES[SAMPLES["overlay"]["mode"]]["cent_classes"]
     if cent_classes != MODES[SAMPLES["hijing"]["mode"]]["cent_classes"]:
         print("Warning: overlay and HIJING centrality classes differ, skipping the centrality grid")
         return
-    pp = points(tables["pp"][(r_jet, ue, calib, region, MODES[SAMPLES["pp"]["mode"]]["cent_all"])], "jes")
+    pp = {s: points(tables[s][(r_jet, sample_ue(s, ue), calib, region, MODES[SAMPLES[s]["mode"]]["cent_all"])], "jes") for s in refs}
     fig, axes = plt.subplots(2, 3, figsize=(18, 11), sharex=True, sharey=True)
     trusted = PT_BINS[:-1] >= pt_trust_min
-    y_all = [field(pp, "y")[trusted]]
+    y_all = [field(pts, "y")[trusted] for pts in pp.values()]
     for ax, (lo, hi) in zip(axes.flat, cent_classes):
         for sample in ("overlay", "hijing"):
             meta = SAMPLES[sample]
@@ -154,7 +164,8 @@ def plot_cent_grid(tables, r_jet, ue, calib, region, pt_trust_min, out_path, sav
             draw_points(ax, pts, "y", "yerr", meta["color"], meta["marker"], f"{meta['label']} (run {MODES[meta['mode']]['run']})",
                         offset=OFFSETS[sample])
             y_all.append(field(pts, "y")[trusted])
-        draw_points(ax, pp, "y", "yerr", SAMPLES["pp"]["color"], SAMPLES["pp"]["marker"], sample_label("pp"), offset=OFFSETS["pp"])
+        for s, pts in pp.items():
+            draw_points(ax, pts, "y", "yerr", SAMPLES[s]["color"], SAMPLES[s]["marker"], sample_label(s), offset=OFFSETS[s])
         shade_low_pt(ax, pt_trust_min, label=False)
         ax.axhline(1.0, color="gray", linestyle="--", linewidth=1)
         ax.text(0.95, 0.95, f"{lo}–{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=16)
@@ -178,11 +189,14 @@ def plot_cent_grid(tables, r_jet, ue, calib, region, pt_trust_min, out_path, sav
 def main():
     parser = argparse.ArgumentParser(description="JES / JER of the data+MC overlay, PYTHIA8+HIJING and p+p MC compared, one set of plots per R.")
     for sample, meta in SAMPLES.items():
+        if "table" in meta:
+            continue  # read from another sample's table
         default = Path(MODES[meta["mode"]]["output_dir"]) / "jes_table.csv"
         parser.add_argument(f"--{sample}", type=Path, default=default,
                             help=f"jes_table.csv of plot_jet_jes_overlay.py --mode {meta['mode']} (default {default})")
     parser.add_argument("--ref", choices=list(SAMPLES), default="pp", help="Denominator of the ratio panels (default: pp)")
     parser.add_argument("--ue", default="iternf", choices=["unsub", "iter", "iternf"], help="Subtraction method, in all three tables (default: iternf)")
+    parser.add_argument("--no-pp-unsub", action="store_true", help="Leave out the unsubtracted p+p series (pp_unsub)")
     parser.add_argument("--pt-trust-min", type=float, default=20.0, help="Truth pT below which the response is truncated by the reco tree cut, shaded (default: 20 GeV)")
     parser.add_argument("--avg-range", type=float, nargs=2, default=[24, 52], metavar=("LO", "HI"),
                         help="Truth-pT range of the summary means, on the bin edges (default: 24 52 GeV)")
@@ -191,24 +205,28 @@ def main():
     parser.add_argument("--save-pdf", action="store_true", help="Save PDF version of plots in addition to PNG")
     args = parser.parse_args()
 
+    samples = [s for s in SAMPLES if not (s == "pp_unsub" and args.no_pp_unsub)]
+    if args.ref not in samples:
+        print(f"Error: --ref {args.ref} is left out by --no-pp-unsub")
+        sys.exit(1)
     tables = {}
-    for sample in SAMPLES:
-        path = getattr(args, sample)
+    for sample in samples:
+        path = getattr(args, SAMPLES[sample].get("table", sample))
         if not path.is_file():
             print(f"Error: {path} not found (run plot_jet_jes_overlay.py --mode {SAMPLES[sample]['mode']} first)")
             sys.exit(1)
         tables[sample] = load_table(path)
-        print(f"{sample}: {path}")
-    cents = {sample: MODES[meta["mode"]]["cent_all"] for sample, meta in SAMPLES.items()}
-    for sample in SAMPLES:
-        if not any(key[1] == args.ue for key in tables[sample]):
-            print(f"Error: no {args.ue} rows in {getattr(args, sample)}")
+        print(f"{sample}: {path} ({sample_ue(sample, args.ue)})")
+    cents = {sample: MODES[SAMPLES[sample]["mode"]]["cent_all"] for sample in samples}
+    for sample in samples:
+        if not any(key[1] == sample_ue(sample, args.ue) for key in tables[sample]):
+            print(f"Error: no {sample_ue(sample, args.ue)} rows in the {sample} table")
             sys.exit(1)
 
     # ref first, so it is drawn below the others and listed first
-    order = [args.ref] + [s for s in SAMPLES if s != args.ref]
+    order = [args.ref] + [s for s in samples if s != args.ref]
     ref_label = SAMPLES[args.ref]["label"].split(" (")[0]
-    short = {"overlay": "Overlay", "hijing": "HIJING", "pp": "p+p"}
+    cent_refs = [s for s in samples if SAMPLES[s]["mode"] == "pp"]  # all-event p+p series repeated in every centrality panel
     lo, hi = args.avg_range
     summary = []
     n_plots = 0
@@ -218,27 +236,27 @@ def main():
         for calib in CALIBS:
             region_pts = {}
             for region, meta in ALL_REGIONS.items():
-                rows = {s: tables[s][(r_jet, args.ue, calib, region, cents[s])] for s in order}
+                rows = {s: tables[s][(r_jet, sample_ue(s, args.ue), calib, region, cents[s])] for s in order}
                 info = [f"{CALIBS[calib]['label']}, {RECO_JET_TEXT}", rf"$\eta^{{\mathrm{{truth}}}}$: {labels[meta['key']]}"]
                 for kind, ylabel in KINDS.items():
                     series = {s: points(rows[s], kind) for s in order}
                     with_one = (calib == "calib") if kind == "jes" else None
-                    plot_samples(series, args.ref, r_jet, args.ue, info, ylabel, f"Sample / {short[args.ref]}", with_one, args.pt_trust_min,
+                    plot_samples(series, args.ref, r_jet, args.ue, info, ylabel, f"Sample / {SHORT[args.ref]}", with_one, args.pt_trust_min,
                                  out_dir / f"{kind}_{calib}_{region}.png", args.save_pdf)
                     n_plots += 1
                     if kind == "jes":
                         region_pts[region] = series
-                plot_cent_grid(tables, r_jet, args.ue, calib, region, args.pt_trust_min, out_dir / f"jes_{calib}_{region}_cent.png", args.save_pdf)
+                plot_cent_grid(tables, cent_refs, r_jet, args.ue, calib, region, args.pt_trust_min, out_dir / f"jes_{calib}_{region}_cent.png", args.save_pdf)
                 n_plots += 1
 
             fwd_mid = {s: over(region_pts["fwd"][s], region_pts["mid"][s]) for s in order}
             info = [f"{CALIBS[calib]['label']}, {RECO_JET_TEXT}", f"Fwd: {labels['outside']}, Mid: {labels['inside']}"]
-            plot_samples(fwd_mid, args.ref, r_jet, args.ue, info, "JES Fwd / Mid", f"Sample / {short[args.ref]}", True, args.pt_trust_min,
+            plot_samples(fwd_mid, args.ref, r_jet, args.ue, info, "JES Fwd / Mid", f"Sample / {SHORT[args.ref]}", True, args.pt_trust_min,
                          out_dir / f"jes_{calib}_fwd_over_mid.png", args.save_pdf)
             n_plots += 1
 
             for s in order:
-                row = {"R": r_jet, "ue": args.ue, "calib": calib, "sample": s, "cent": cents[s]}
+                row = {"R": r_jet, "ue": sample_ue(s, args.ue), "calib": calib, "sample": s, "cent": cents[s]}
                 for name, pts in (("incl", region_pts["incl"][s]), ("mid", region_pts["mid"][s]), ("fwd", region_pts["fwd"][s]),
                                   ("fwd_over_mid", fwd_mid[s])):
                     row[name], row[f"{name}_err"] = weighted_mean(pts, lo, hi)
@@ -252,11 +270,11 @@ def main():
                             over(region_pts[region][s], region_pts[region][args.ref]), lo, hi)
                 summary.append(row)
 
-    print(f"\nMean JES ({args.ue}, truth pT {lo:g}-{hi:g} GeV, inverse-variance weighted); ratios to {ref_label} (mean of the per-bin ratios)")
-    print(f"{'R':<5}{'calib':<7}{'sample':<9}" + "".join(f"{k:>18}" for k in ("incl", "mid", "fwd", "fwd/mid", "incl/ref", "mid/ref", "fwd/ref")))
+    print(f"\nMean JES ({args.ue}; pp_unsub: unsub; truth pT {lo:g}-{hi:g} GeV, inverse-variance weighted); ratios to {ref_label} (mean of the per-bin ratios)")
+    print(f"{'R':<5}{'calib':<7}{'sample':<10}" + "".join(f"{k:>18}" for k in ("incl", "mid", "fwd", "fwd/mid", "incl/ref", "mid/ref", "fwd/ref")))
     for r in summary:
         cells = [f"{r[k]:.4f} +- {r[f'{k}_err']:.4f}" for k in ("incl", "mid", "fwd", "fwd_over_mid", "incl_over_ref", "mid_over_ref", "fwd_over_ref")]
-        print(f"{r['R']:<5g}{r['calib']:<7}{r['sample']:<9}" + "".join(f"{c:>18}" for c in cells))
+        print(f"{r['R']:<5g}{r['calib']:<7}{r['sample']:<10}" + "".join(f"{c:>18}" for c in cells))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     table_path = args.output_dir / "jes_compare_summary.csv"
     with table_path.open("w", newline="") as f:
