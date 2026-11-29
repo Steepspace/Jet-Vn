@@ -95,6 +95,10 @@ target_link_libraries(Jet-Anav3 PRIVATE ${STANDALONE_MACRO_LIBS})
 add_executable(Jet-Dijet macros/analysis/Jet-Dijet.C)
 target_link_libraries(Jet-Dijet PRIVATE ${STANDALONE_MACRO_LIBS})
 
+# --- Jet v2 (scalar product, sEPD) ---
+add_executable(Jet-V2 macros/analysis/Jet-V2.C)
+target_link_libraries(Jet-V2 PRIVATE ${STANDALONE_MACRO_LIBS})
+
 # --- Jet JES (data+MC overlay) ---
 add_executable(Jet-JES macros/analysis/Jet-JES.C)
 target_link_libraries(Jet-JES PRIVATE ${STANDALONE_MACRO_LIBS})
