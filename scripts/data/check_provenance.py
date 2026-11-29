@@ -44,6 +44,9 @@ Output (--outdir, default: provenance/ next to the file list):
   summary.tsv          one line per group: status, bad files, differing payloads, global tags
   bad_files.list       files that could not be read
   cdb.yaml             merged extract-cdb-info output (with --extract)
+  yaml/                per-group / per-batch extract-cdb-info output (with --extract)
+The output of an earlier run (these files only, nothing else in the directory) is removed first,
+unless --keep-output.
 
 Exit code: 0 everything OK, 1 something differs or files are bad.
 
@@ -73,6 +76,8 @@ from pathlib import Path
 from tqdm import tqdm
 
 BINARIES = ("check_provenance", "cdb-frozen-tag-check", "extract-cdb-info")
+# what the script writes into --outdir (removed at the start of a run unless --keep-output)
+OUTPUTS = ("logs", "yaml", "summary.tsv", "bad_files.list", "cdb.yaml")
 
 # check_provenance output
 RE_PROV_PAYLOAD = re.compile(r"^timestamp (\d+), payload (\S+): ")
@@ -495,6 +500,8 @@ def main():
     parser.add_argument("--bindir", default=None, help="directory of the binaries (default: $OFFLINE_MAIN/bin, then PATH)")
     parser.add_argument("--dry-run", action="store_true", help="only show the grouping")
     parser.add_argument("--no-progress", action="store_true", help="no progress bar")
+    parser.add_argument("--keep-output", action="store_true",
+                        help="do not remove the output of an earlier run (logs/, yaml/, summary.tsv, ...) first")
     parser.add_argument("--no-probe", action="store_true",
                         help="do not stop when the first file has no readable provenance tree")
     args = parser.parse_args()
@@ -552,6 +559,14 @@ def main():
         sys.exit(f"first file failed, stopping (use --no-probe to check all anyway):\n  {probe}\n{out.rstrip()}")
 
     outdir = Path(args.outdir) if args.outdir else listpath.resolve().parent / "provenance"
+    # remove the output of an earlier run, so logs / YAML of other settings do not pile up; only
+    # what this script writes, nothing else that may be in outdir
+    if not args.keep_output:
+        cleared = [p for p in (outdir / n for n in OUTPUTS) if p.exists()]
+        for p in cleared:
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+        if cleared:
+            print(f"cleared earlier output in {outdir}/: {' '.join(p.name for p in cleared)}")
     (outdir / "logs").mkdir(parents=True, exist_ok=True)
     yaml_dir = None
     if args.extract:
