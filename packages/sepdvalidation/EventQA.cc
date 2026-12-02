@@ -99,6 +99,11 @@ int EventQA::Init([[maybe_unused]] PHCompositeNode *topNode)
     hT0Corrected = new TH1F("hT0Corrected", title_t0.c_str(), m_hist_config.m_bins_t0, m_hist_config.m_t0_low, m_hist_config.m_t0_high);
     se->registerHisto(hT0Corrected);
 
+    // MBD vertex t0 before the MinimumBiasClassifier residual offset (same events and binning as hT0Corrected)
+    std::string title_t0_mbd = std::format("Min Bias, {}, Centrality Cut; MBD t_{{0}} [ns]; Events", zcut);
+    hT0MBD = new TH1F("hT0MBD", title_t0_mbd.c_str(), m_hist_config.m_bins_t0, m_hist_config.m_t0_low, m_hist_config.m_t0_high);
+    se->registerHisto(hT0MBD);
+
     // 2D Vertex vs Centrality
     h2ZVertexCentrality = new TH2F("h2ZVertexCentrality", "Min Bias; Z [cm]; Centrality [%]", m_hist_config.m_bins_zvtx, m_hist_config.m_zvtx_low, m_hist_config.m_zvtx_high, m_hist_config.m_bins_cent, m_hist_config.m_cent_low, m_hist_config.m_cent_high);
     se->registerHisto(h2ZVertexCentrality);
@@ -642,6 +647,10 @@ int EventQA::process_centrality(PHCompositeNode *topNode)
     if (hT0Corrected && std::isfinite(m_data.t0))
     {
       hT0Corrected->Fill(m_data.t0);
+    }
+    if (hT0MBD && std::isfinite(m_data.t0_mbd))
+    {
+      hT0MBD->Fill(m_data.t0_mbd);
     }
   }
 

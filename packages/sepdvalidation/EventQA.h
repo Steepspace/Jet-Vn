@@ -190,6 +190,7 @@ class EventQA : public SubsysReco
   TH1* hZVertex_Trig12_or_Trig14_MB{nullptr};
   TH1* hLuminosity{nullptr};
   TH1* hT0Corrected{nullptr};
+  TH1* hT0MBD{nullptr};
   TH2* h2ZVertexCentrality{nullptr};
 
   // Trigger (paired by trigger bit: [relaxed (trigger-only), tight (trigger + MB)])
