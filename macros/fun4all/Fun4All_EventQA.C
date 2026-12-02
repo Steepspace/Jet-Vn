@@ -4,6 +4,7 @@
 #include <format>
 #include <vector>
 #include <fstream>
+#include <filesystem>
 
 // root includes --
 #include <TSystem.h>
@@ -54,7 +55,8 @@ void Fun4All_EventQA(const std::string &flist_dst_calofit = "DST_CALOFITTING_run
                      const std::string& dbtag = "newcdbtag",
                      int nSkip = 0,
                      int event_id = 0,
-                     const std::string& event_list = "")
+                     const std::string& event_list = "",
+                     const std::string& cent_calib_dir = "default")
 {
 
   // Extract runnumber and segment from first file within list
@@ -91,6 +93,25 @@ void Fun4All_EventQA(const std::string &flist_dst_calofit = "DST_CALOFITTING_run
     return;
   }
 
+  // centrality calibration ("default": CDB), else a directory with the per-run payloads
+  // <dir>/divs/cdb_centrality_<run>.root, <dir>/scales/cdb_centrality_scale_<run>.root,
+  // <dir>/vertexscales/cdb_centrality_vertex_scale_<run>.root
+  bool use_cent_calib = (cent_calib_dir != "default");
+  std::string cent_divs = std::format("{}/divs/cdb_centrality_{}.root", cent_calib_dir, runnumber);
+  std::string cent_scale = std::format("{}/scales/cdb_centrality_scale_{}.root", cent_calib_dir, runnumber);
+  std::string cent_vtx = std::format("{}/vertexscales/cdb_centrality_vertex_scale_{}.root", cent_calib_dir, runnumber);
+  if (use_cent_calib)
+  {
+    for (const std::string& path : {cent_divs, cent_scale, cent_vtx})
+    {
+      if (!std::filesystem::exists(path))
+      {
+        std::cout << "Error: centrality calib " << path << " not found" << std::endl;
+        return;
+      }
+    }
+  }
+
   std::cout << "########################" << std::endl;
   std::cout << "Run Parameters" << std::endl;
   std::cout << "input calofit: " << flist_dst_calofit << std::endl;
@@ -98,6 +119,13 @@ void Fun4All_EventQA(const std::string &flist_dst_calofit = "DST_CALOFITTING_run
   std::cout << "input sepd: " << flist_dst_sepd << std::endl;
   std::cout << "Run: " << runnumber << std::endl;
   std::cout << "QVec Calib: " << input_QVecCalib << std::endl;
+  std::cout << "Centrality Calib: " << cent_calib_dir << std::endl;
+  if (use_cent_calib)
+  {
+    std::cout << "  divs: " << cent_divs << std::endl;
+    std::cout << "  scale: " << cent_scale << std::endl;
+    std::cout << "  vtx scale: " << cent_vtx << std::endl;
+  }
   std::cout << "output: " << output << std::endl;
   std::cout << "nEvents: " << nEvents << std::endl;
   std::cout << "dbtag: " << dbtag << std::endl;
@@ -167,10 +195,21 @@ void Fun4All_EventQA(const std::string &flist_dst_calofit = "DST_CALOFITTING_run
 
   // Minimum Bias Classifier
   MinimumBiasClassifier* mb = new MinimumBiasClassifier();
+  if (use_cent_calib)
+  {
+    mb->setOverwriteScale(cent_scale);
+    mb->setOverwriteVtx(cent_vtx);
+  }
   se->registerSubsystem(mb);
 
   // Centrality Reco
   CentralityReco* cent = new CentralityReco();
+  if (use_cent_calib)
+  {
+    cent->setOverwriteDivs(cent_divs);
+    cent->setOverwriteScale(cent_scale);
+    cent->setOverwriteVtx(cent_vtx);
+  }
   se->registerSubsystem(cent);
 
   // Event QA

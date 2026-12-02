@@ -23,6 +23,7 @@ output=${4}
 nEvents=${5}
 dbtag=${6}
 submitDir=${7}
+cent_calib=${8:-default}
 
 # extract runnumber from file name
 file=$(basename "$input")
@@ -124,6 +125,22 @@ then
         fi
     fi
 
+    # centrality calibration: a directory (this run's 3 payloads copied to scratch, same layout) or "default" (CDB)
+    cent_calib_dir="default"
+    if [[ "$cent_calib" != "default" ]]; then
+        cent_calib_dir="centrality_calib"
+        for cent_file in "divs/cdb_centrality_${run}.root" \
+                         "scales/cdb_centrality_scale_${run}.root" \
+                         "vertexscales/cdb_centrality_vertex_scale_${run}.root"; do
+            mkdir -p "$cent_calib_dir/$(dirname "$cent_file")"
+            if ! cp -v "$cent_calib/$cent_file" "$cent_calib_dir/$cent_file"; then
+                echo "Error: Failed to copy centrality calib $cent_calib/$cent_file for $file at $(date) on $(hostname)" >&2
+                echo "copy failure (cent_calib) for $cent_calib/$cent_file in $file on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"
+                exit 1
+            fi
+        done
+    fi
+
     ls -lah
 else
     echo "condor scratch NOT set" >&2
@@ -136,7 +153,7 @@ printenv
 mkdir -p "$run"
 
 echo "Starting ROOT macro at $(date) on $(hostname)"
-root -b -l -q "$f4a_macro(\"dst_calofit.list\", \"dst_zdc.list\", \"dst_sepd.list\", \"$calib_file\", \"$run/$output\", $nEvents, \"$dbtag\")"
+root -b -l -q "$f4a_macro(\"dst_calofit.list\", \"dst_zdc.list\", \"dst_sepd.list\", \"$calib_file\", \"$run/$output\", $nEvents, \"$dbtag\", 0, 0, \"\", \"$cent_calib_dir\")"
 
 root_exit=$?
 if [ $root_exit -ne 0 ]; then
