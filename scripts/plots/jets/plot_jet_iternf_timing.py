@@ -1664,10 +1664,10 @@ def plot_t0_dists(dists, runs, info, output_path, save_pdf=False):
     plt.close(fig)
 
 
-def plot_t0_outliers(title, panels, output_path, save_pdf=False):
+def plot_t0_outliers(title, panels, output_path, save_pdf=False, info=MB_T0_INFO):
     """M4: outlier runs of the MBD t0 main peak. Per panel, one run's t0 distribution (unit area) with its fitted peaks
     (dotted lines at the fitted positions, colored Gaussians) and a gray line at t0 = 0 to see the shift.
-    panels: [(run, values, edges, fit dict, text)]."""
+    panels: [(run, values, edges, fit dict, text)]. info: the hT0Corrected selection text."""
     hep.style.use("ATLAS")
     nc = len(panels)
     fig, axes = plt.subplots(1, nc, figsize=(6.4 * nc, 6), sharey=True, squeeze=False, gridspec_kw={"wspace": 0.05})
@@ -1691,16 +1691,16 @@ def plot_t0_outliers(title, panels, output_path, save_pdf=False):
         ax.set_xticks([-7.5, -5, -2.5, 0, 2.5, 5, 7.5])            # no clash of the edge labels between the panels
         ax.set_xlabel(r"MBD $t_{0}$ [ns]")
     axes[0, 0].set_ylabel(r"$\frac{1}{N}\frac{dN}{dt_{0}}$ [ns$^{-1}$]")
-    axes[0, 0].text(0.0, 1.02, f"{title}\n{MB_T0_INFO}; " + rf"Gaussian fits within $\pm${T0_PEAK_HALF:g} ns of each peak "
-                    "(dashed gray: $t_{0}$ = 0); $\Delta\mu$: satellite $-$ main-peak $\mu$", transform=axes[0, 0].transAxes, ha="left", va="bottom", fontsize=15)
+    axes[0, 0].text(0.0, 1.02, f"{title}\n{info}; " + rf"Gaussian fits within $\pm${T0_PEAK_HALF:g} ns of each peak "
+                    r"(dashed gray: $t_{0}$ = 0); $\Delta\mu$: satellite $-$ main-peak $\mu$", transform=axes[0, 0].transAxes, ha="left", va="bottom", fontsize=15)
     plt.subplots_adjust(left=0.07 if nc > 1 else 0.14, right=0.98, bottom=0.13, top=0.88)
     save_fig(fig, output_path, save_pdf)
     plt.close(fig)
 
 
-def plot_t0_main(v, cut, notes, runs, lumi, output_path, save_pdf=False):
+def plot_t0_main(v, cut, notes, runs, lumi, output_path, save_pdf=False, info=MB_T0_INFO):
     """M5: the per-run distribution of the fitted main-bunch t0 peak position (not median subtracted), with the cut at
-    +-cut ns and the outlier runs it flags filled red."""
+    +-cut ns and the outlier runs it flags filled red. info: the hT0Corrected selection text."""
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(10, 7))
     bw = 0.01
@@ -1727,7 +1727,7 @@ def plot_t0_main(v, cut, notes, runs, lumi, output_path, save_pdf=False):
             + rf"median {np.median(v):+.3f} ns, robust RMS {rob:.3f} ns" + "\n"
             + rf"good runs: [{np.min(v[inside]):+.3f}, {np.max(v[inside]):+.3f}] ns"
             + ("".join("\n" + n for n in notes)) + "\n"
-            + rf"{MB_T0_INFO};" "\n" rf"Gaussian fit within $\pm${T0_PEAK_HALF:g} ns of the peak",
+            + rf"{info};" "\n" rf"Gaussian fit within $\pm${T0_PEAK_HALF:g} ns of the peak",
             transform=ax.transAxes, ha="left", va="top", fontsize=14, zorder=5,
             bbox=dict(facecolor="white", alpha=0.85, edgecolor="none", pad=3))
     add_header(ax, runs, None, lumi)
