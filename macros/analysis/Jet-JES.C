@@ -42,7 +42,10 @@
 // window, and the samples are weighted (1 / IntegratedLumi_job of h_gen_integral) and summed afterwards.
 // Modes:
 //  OVERLAY (0): data+MC overlay trees made with flow (do_flow != 0): iter / iternf jets; centrality, Calo-MBD,
-//               flow failure and calo v2 selection.
+//               flow failure and calo v2 selection. Trees made with the data+MC sEPD event plane
+//               (tasks/jet-jes-overlay-flow.md) also have iteremb jets and psi2_NS_emb: then iteremb is a third UE
+//               method, its flow failure / calo v2 cuts are applied too (one common selection), and the response is
+//               also filled vs the angle to the event plane (see Event plane angle below).
 //  PP      (1): p+p MC trees (Fun4All_PP_JES): unsub and iterative (no flow) jets; a single centrality class
 //               (0-100) and no event selection besides the window (|z| < 10 cm is applied in Fun4All).
 //  NOFLOW  (2): Au+Au trees made without flow (do_flow = 0): HIJING embedded MC (Fun4All_HIJING_JES) or data+MC
@@ -58,6 +61,15 @@
 //    dz = z_MBD - z_truth, so the matching efficiency can be plotted vs the vertex error.
 //  - dump_pt_min > 0: every fiducial truth jet with pT >= dump_pt_min that fails the matching is written, with the
 //    event's truth and reco jets and the vertices, to <output_dir>/Jet-JES_<input>_failed_matches.txt.
+// Event plane angle (OVERLAY trees with psi2_NS_emb and / or psi2_NS; tasks/jet-jes-overlay-flow.md): angle "psiemb"
+//  (Psi_2 of the data+MC sEPD, the main one) and "psidata" (data sEPD, cross-check). Events need ep_status == 0 for
+//  every angle in the trees. dphi = |phi - Psi_2| folded to [0, pi/2], 12 bins of pi/24; fiducial truth jets, eta inclusive:
+//  - h2Resp_<raw|calib>_<r>_<ue>_<angle>_dphi<k>_cent_<lo>_<hi>: response vs pT_truth in Delta phi bin k (of the truth jet);
+//  - h2TruthDPhi_<r>_<angle>_cent_<lo>_<hi>, h2TruthMatchedDPhi_<r>_<ue>_<angle>_cent_<lo>_<hi>: pT_truth vs dphi;
+//  - h2DPhiShift_<r>_<ue>_<angle>_cent_<lo>_<hi>: phi_reco - phi_truth vs the signed phi_truth - Psi_2 in [-pi/2, pi/2),
+//    matched jets with pT_truth >= 20 GeV (a rotation of the jets against the plane is a sin 2 dphi pattern);
+//  - h2RecoDPhi_<raw|calib>_<r>_<ue>_<angle>_cent_<lo>_<hi>: reco pT vs dphi_reco of the reco jets with E > 0 and
+//    |eta| < eta_max (truth is flat in dphi, so a modulation here is a fake jet v2 from the reconstruction).
 // OHCal fraction templates (tasks/jet-ohcal-frac-templates.md), only for trees with ohcal_frac_<ue>_<r>:
 //  h2OHCalFracPt_<r>_<ue>_<all|lead>_<matched|unmatched>_cent_<lo>_<hi>: x vs reco raw pT of the reco jets with E > 0,
 //  |eta| < eta_max and x finite (all) and of the highest raw pT one (lead), split by whether the jet is matched to a truth
@@ -166,7 +178,8 @@ class JetJES
       {"r03", 0.3, 0.8, {-0.8, -0.45, 0.0, 0.45, 0.8}}
   }};
 
-  // UE: iter -> Iterative Method, iternf -> Iterative Method w/o flow modulation, unsub -> no subtraction.
+  // UE: iter -> Iterative Method, iternf -> Iterative Method w/o flow modulation, unsub -> no subtraction,
+  // iteremb -> Iterative Method with the Psi_2 of the data+MC sEPD (overlay, added in setup_chain if in the trees).
   // name: in the histogram names; branch: in the tree branch names. Trees made with do_flow = 0 (p+p, HIJING,
   // no-flow overlay) store the no-flow iterative jets as "iter".
   struct UEConfig
@@ -175,7 +188,7 @@ class JetJES
     std::string_view branch;
   };
 
-  static constexpr size_t m_max_ue = 2;
+  static constexpr size_t m_max_ue = 3;
 
   static std::vector<UEConfig> ue_list(Mode mode)
   {
@@ -197,6 +210,34 @@ class JetJES
 
   // Jet-Anav3 v3 selection: |calo v2| < m_calo_v2_max (iter, also for iternf) and reco jet energy > 0
   static constexpr float m_calo_v2_max = 0.48F;
+
+  // Event plane angle (OVERLAY): dphi = |phi - Psi_2| folded to [0, pi/2] in m_num_dphi_bins bins
+  static constexpr size_t m_num_dphi_bins = 12;
+  static constexpr double m_dphi_max = std::numbers::pi / 2;
+  // h2DPhiShift: matched jets above this truth pT
+  static constexpr double m_dphi_shift_pt_min = 20;
+
+  struct AngleConfig
+  {
+    std::string_view name;    // in the histogram names
+    std::string_view psi;     // Psi_2 branch
+    std::string_view status;  // event plane calibration status branch (0: calibrated)
+  };
+
+  static constexpr std::array<AngleConfig, 2> m_angle_configs = {{
+      {"psiemb", "psi2_NS_emb", "ep_status_emb"},
+      {"psidata", "psi2_NS", "ep_status"}
+  }};
+  static constexpr size_t m_num_angles = m_angle_configs.size();
+
+  template <typename T>
+  using CentArray = std::array<T *, m_num_cent_bins>;
+  // [angle][cent]
+  template <typename T>
+  using AngleCentArray = std::array<CentArray<T>, m_num_angles>;
+  // [angle][dphi][cent]
+  template <typename T>
+  using AngleDPhiCentArray = std::array<std::array<CentArray<T>, m_num_dphi_bins>, m_num_angles>;
 
   template <typename T>
   using EtaCentArray = std::array<std::array<T *, m_num_cent_bins>, m_num_eta_bins>;
@@ -230,6 +271,13 @@ class JetJES
     TH2 *h2RecoEta_calib{nullptr};
     // OHCal fraction x vs reco raw pT (only for trees with ohcal_frac)
     FracArray h2OHCalFracPt{};
+    // event plane angle (OVERLAY trees with psi2): response per dphi bin, matched truth, jet axis shift, reco jets
+    AngleDPhiCentArray<TH2> h2RespDPhi_raw{};
+    AngleDPhiCentArray<TH2> h2RespDPhi_calib{};
+    AngleCentArray<TH2> h2TruthMatchedDPhi{};
+    AngleCentArray<TH2> h2DPhiShift{};
+    AngleCentArray<TH2> h2RecoDPhi_raw{};
+    AngleCentArray<TH2> h2RecoDPhi_calib{};
   };
 
   struct AnalysisHists
@@ -245,6 +293,8 @@ class JetJES
     std::array<EtaCentArray<TH1>, m_radii.size()> hTruth{};
     // [radius], all truth jets
     std::array<TH2 *, m_radii.size()> h2TruthEta{};
+    // [radius], fiducial truth jets: pT_truth vs dphi (event plane angle, OVERLAY trees with psi2)
+    std::array<AngleCentArray<TH2>, m_radii.size()> h2TruthDPhi{};
     // [radius][eta], fiducial truth jets: pT_truth vs z_MBD - z_truth (only with the truth vertex)
     std::array<std::array<TH2 *, m_num_eta_bins>, m_radii.size()> h2TruthDz{};
     // events: z_truth vs z_MBD, and z_MBD - z_truth vs the leading truth R=0.4 jet pT (only with the truth vertex)
@@ -284,6 +334,12 @@ class JetJES
 
     bool is_flow_failure_iter{false};
     float calo_v2_iter{0};
+    // overlay with the data+MC sEPD event plane
+    bool is_flow_failure_iteremb{false};
+    float calo_v2_iteremb{0};
+    // [angle]: Psi_2 and its calibration status (m_angle_configs)
+    std::array<double, m_num_angles> psi2{};
+    std::array<int, m_num_angles> ep_status{};
 
     // leading truth R=0.4 jet pT, the pT-hat sample generator trigger variable
     double max_pt_truth_r04{0};
@@ -331,6 +387,9 @@ class JetJES
     CALO_MBD,
     FLOW_PASS_ITER,
     CALO_V2,
+    FLOW_PASS_ITEREMB,
+    CALO_V2_ITEREMB,
+    EP_STATUS,
     TRUTH_WINDOW
   };
 
@@ -346,6 +405,11 @@ class JetJES
 
   // OHCal fraction templates: every reco branch ohcal_frac_<ue>_<r> is in the trees
   bool m_has_ohcal_frac{false};
+
+  // OVERLAY: iteremb jets in the trees (third UE method, its flow cuts in the event selection)
+  bool m_has_iteremb{false};
+  // OVERLAY: event plane angles in the trees (indices into m_angle_configs)
+  std::vector<size_t> m_angles;
 
   // matching checks
   bool m_has_truth_vertex{false};
@@ -380,6 +444,10 @@ class JetJES
   static std::optional<size_t> find_eta_bin(double eta, const RadiusConfig &rc);
   static double delta_phi(double phi1, double phi2);
   static double delta_r(double eta1, double phi1, double eta2, double phi2);
+  // phi - psi folded to [0, pi/2] (Psi_2 has period pi), its bin, and the signed angle in [-pi/2, pi/2]
+  static double fold_dphi(double phi, double psi) { return std::abs(signed_dphi(phi, psi)); }
+  static double signed_dphi(double phi, double psi) { return std::remainder(phi - psi, std::numbers::pi); }
+  static size_t dphi_bin(double dphi) { return std::min(static_cast<size_t>(dphi / m_dphi_max * m_num_dphi_bins), m_num_dphi_bins - 1); }
   // closest reco jet not yet used to (eta, phi) and its Delta R; nullopt if every reco jet is used
   static std::optional<std::pair<size_t, double>> closest_free_reco(double eta, double phi, const JetData &reco, const std::vector<bool> &used);
 
@@ -451,6 +519,28 @@ void JetJES::setup_chain()
   {
     set_branch("is_flow_failure_iter", &ed.is_flow_failure_iter);
     set_branch("calo_v2_iter", &ed.calo_v2_iter);
+
+    // data+MC sEPD event plane (Fun4All_BkgSub overlay with do_flow 3): iteremb is the third UE method
+    m_has_iteremb = m_chain->GetBranch("pt_iteremb_r02") != nullptr;
+    if (m_has_iteremb)
+    {
+      set_branch("is_flow_failure_iteremb", &ed.is_flow_failure_iteremb);
+      set_branch("calo_v2_iteremb", &ed.calo_v2_iteremb);
+      m_ue_list.insert(m_ue_list.begin() + 1, UEConfig{"iteremb", "iteremb"});
+    }
+    std::cout << std::format("iteremb jets: {}\n", m_has_iteremb ? "found, third UE method" : "not in the trees");
+
+    for (size_t ia = 0; ia < m_num_angles; ++ia)
+    {
+      const AngleConfig &ac = m_angle_configs[ia];
+      if (m_chain->GetBranch(std::string(ac.psi).c_str()))
+      {
+        set_branch(std::string(ac.psi), &ed.psi2[ia]);
+        set_branch(std::string(ac.status), &ed.ep_status[ia]);
+        m_angles.push_back(ia);
+      }
+      std::cout << std::format("Event plane angle {} ({}): {}\n", ac.name, ac.psi, m_angles.empty() || m_angles.back() != ia ? "not in the trees" : "found, filling the dphi histograms");
+    }
   }
 
   // OHCal fraction templates: only if every reco jet collection has its ohcal_frac branch (trees made with do_timing)
@@ -560,6 +650,12 @@ void JetJES::init_hists()
   double dr_low = 0;
   double dr_high = 0.6;
 
+  // event plane angle: signed phi_truth - Psi_2 in [-pi/2, pi/2) (2 bins per folded dphi bin), phi_reco - phi_truth
+  int bins_dphi_signed = static_cast<int>(2 * m_num_dphi_bins);
+  int bins_shift = 80;
+  double shift_low = -0.2;
+  double shift_high = 0.2;
+
   // same eta bin width as h2JetEta in Jet-Anav3, wide enough for the truth jets (|eta| < 1.5)
   int bins_pt_eta2D = 80;
   double pt_eta2D_low = 0;
@@ -588,6 +684,9 @@ void JetJES::init_hists()
       {EventType::CALO_MBD, "Good Calo-MBD"},
       {EventType::FLOW_PASS_ITER, "Flow Pass Iter"},
       {EventType::CALO_V2, std::format("|Calo v_{{2}}| < {}", m_calo_v2_max)},
+      {EventType::FLOW_PASS_ITEREMB, "Flow Pass IterEmb"},
+      {EventType::CALO_V2_ITEREMB, std::format("|Calo v_{{2}}^{{emb}}| < {}", m_calo_v2_max)},
+      {EventType::EP_STATUS, "EP Calibrated"},
       {EventType::TRUTH_WINDOW, std::format("Lead Truth R=0.4 p_{{T}} Window [{}, {})", m_lead_truth_pt_min,
                                             m_lead_truth_pt_max < 0 ? "#infty" : std::format("{}", m_lead_truth_pt_max))}};
 
@@ -611,7 +710,17 @@ void JetJES::init_hists()
     break;
   case Mode::OVERLAY:
   default:
-    m_event_steps = {EventType::ALL, EventType::CENT, EventType::CALO_MBD, EventType::FLOW_PASS_ITER, EventType::CALO_V2, EventType::TRUTH_WINDOW};
+    m_event_steps = {EventType::ALL, EventType::CENT, EventType::CALO_MBD, EventType::FLOW_PASS_ITER, EventType::CALO_V2};
+    if (m_has_iteremb)
+    {
+      m_event_steps.push_back(EventType::FLOW_PASS_ITEREMB);
+      m_event_steps.push_back(EventType::CALO_V2_ITEREMB);
+    }
+    if (!m_angles.empty())
+    {
+      m_event_steps.push_back(EventType::EP_STATUS);
+    }
+    m_event_steps.push_back(EventType::TRUTH_WINDOW);
     break;
   }
 
@@ -753,6 +862,60 @@ void JetJES::init_hists()
                                               rc.radius, ue, rc.eta_max, m_frac_sets[is], m_frac_match[im], cent_label);
               m_hists2D[name] = std::make_unique<TH2F>(name.c_str(), title.c_str(), m_bins_frac, m_frac_low, m_frac_high, m_bins_frac_pt, m_frac_pt_low, m_frac_pt_high);
               h.h2OHCalFracPt[is][im][icent] = m_hists2D[name].get();
+            }
+          }
+        }
+      }
+    }
+
+    // event plane angle (OVERLAY trees with psi2): fiducial truth jets, eta inclusive
+    for (size_t ia : m_angles)
+    {
+      std::string_view angle = m_angle_configs[ia].name;
+      std::string psi_label = std::format("#Psi_{{2}} = {}", m_angle_configs[ia].psi);
+      for (size_t icent = 0; icent < num_cent_bins(); ++icent)
+      {
+        auto [cent_low, cent_high] = cent_range(icent);
+        std::string cent_suffix = std::format("cent_{}_{}", cent_low, cent_high);
+        std::string label = std::format("R = {:.1f}, |#eta^{{truth}}| < {}, {} - {}%, {}", rc.radius, rc.eta_max, cent_low, cent_high, psi_label);
+
+        std::string truth_name = std::format("h2TruthDPhi_{}_{}_{}", r, angle, cent_suffix);
+        m_hists2D[truth_name] = std::make_unique<TH2F>(truth_name.c_str(), std::format("{}; p_{{T}}^{{truth}} [GeV]; |#phi^{{truth}} - #Psi_{{2}}|", label).c_str(),
+                                                       bins_pt, pt_low, pt_high, static_cast<int>(m_num_dphi_bins), 0, m_dphi_max);
+        m_hists.h2TruthDPhi[ir][ia][icent] = m_hists2D[truth_name].get();
+
+        for (size_t iue = 0; iue < m_ue_list.size(); ++iue)
+        {
+          std::string_view ue = m_ue_list[iue].name;
+          ResponseHistSet &h = m_hists.resp[iue][ir];
+          std::string ue_label = std::format("{}, {}", ue, label);
+
+          std::string matched_name = std::format("h2TruthMatchedDPhi_{}_{}_{}_{}", r, ue, angle, cent_suffix);
+          m_hists2D[matched_name] = std::make_unique<TH2F>(matched_name.c_str(), std::format("{}, Matched; p_{{T}}^{{truth}} [GeV]; |#phi^{{truth}} - #Psi_{{2}}|", ue_label).c_str(),
+                                                           bins_pt, pt_low, pt_high, static_cast<int>(m_num_dphi_bins), 0, m_dphi_max);
+          h.h2TruthMatchedDPhi[ia][icent] = m_hists2D[matched_name].get();
+
+          std::string shift_name = std::format("h2DPhiShift_{}_{}_{}_{}", r, ue, angle, cent_suffix);
+          m_hists2D[shift_name] = std::make_unique<TH2F>(shift_name.c_str(), std::format("{}, Matched, p_{{T}}^{{truth}} #geq {} GeV; #phi^{{truth}} - #Psi_{{2}}; #phi^{{reco}} - #phi^{{truth}}", ue_label, m_dphi_shift_pt_min).c_str(),
+                                                         bins_dphi_signed, -m_dphi_max, m_dphi_max, bins_shift, shift_low, shift_high);
+          h.h2DPhiShift[ia][icent] = m_hists2D[shift_name].get();
+
+          for (const char *calib : {"raw", "calib"})
+          {
+            const bool is_raw = std::string_view(calib) == "raw";
+            std::string reco_name = std::format("h2RecoDPhi_{}_{}_{}_{}_{}", calib, r, ue, angle, cent_suffix);
+            m_hists2D[reco_name] = std::make_unique<TH2F>(reco_name.c_str(), std::format("R = {:.1f}, {}, All Reco Jets, |#eta^{{reco}}| < {}, {} - {}%, {}; p_{{T}}^{{reco, {}}} [GeV]; |#phi^{{reco}} - #Psi_{{2}}|", rc.radius, ue, rc.eta_max, cent_low, cent_high, psi_label, calib).c_str(),
+                                                          bins_pt_eta2D, pt_eta2D_low, pt_eta2D_high, static_cast<int>(m_num_dphi_bins), 0, m_dphi_max);
+            (is_raw ? h.h2RecoDPhi_raw : h.h2RecoDPhi_calib)[ia][icent] = m_hists2D[reco_name].get();
+
+            for (size_t idphi = 0; idphi < m_num_dphi_bins; ++idphi)
+            {
+              const double lo = m_dphi_max * static_cast<double>(idphi) / m_num_dphi_bins;
+              const double hi = m_dphi_max * static_cast<double>(idphi + 1) / m_num_dphi_bins;
+              std::string resp_name = std::format("h2Resp_{}_{}_{}_{}_dphi{}_{}", calib, r, ue, angle, idphi, cent_suffix);
+              std::string resp_title = std::format("{}, {:.3f} #leq |#phi^{{truth}} - #Psi_{{2}}| < {:.3f}; p_{{T}}^{{truth}} [GeV]; p_{{T}}^{{reco, {}}} / p_{{T}}^{{truth}}", ue_label, lo, hi, calib);
+              m_hists2D[resp_name] = std::make_unique<TH2F>(resp_name.c_str(), resp_title.c_str(), bins_pt, pt_low, pt_high, bins_resp, resp_low, resp_high);
+              (is_raw ? h.h2RespDPhi_raw : h.h2RespDPhi_calib)[ia][idphi][icent] = m_hists2D[resp_name].get();
             }
           }
         }
@@ -923,6 +1086,10 @@ void JetJES::process_jets(size_t icent)
       {
         m_truth_jets.push_back({idx, *ieta});
         m_hists.hTruth[ir][*ieta][icent]->Fill(truth.pt->at(idx));
+        for (size_t ia : m_angles)
+        {
+          m_hists.h2TruthDPhi[ir][ia][icent]->Fill(truth.pt->at(idx), fold_dphi(truth.phi->at(idx), ed.psi2[ia]));
+        }
         if (m_has_truth_vertex)
         {
           m_hists.h2TruthDz[ir][*ieta]->Fill(truth.pt->at(idx), ed.zvtx - ed.zvtx_truth);
@@ -959,6 +1126,15 @@ void JetJES::process_jets(size_t icent)
         }
         h.h2RecoEta_raw->Fill(reco.pt->at(jdx), reco.eta->at(jdx));
         h.h2RecoEta_calib->Fill(reco.pt_calib->at(jdx), reco.eta->at(jdx));
+        if (std::abs(reco.eta->at(jdx)) < rc.eta_max)
+        {
+          for (size_t ia : m_angles)
+          {
+            const double dphi_reco = fold_dphi(reco.phi->at(jdx), ed.psi2[ia]);
+            h.h2RecoDPhi_raw[ia][icent]->Fill(reco.pt->at(jdx), dphi_reco);
+            h.h2RecoDPhi_calib[ia][icent]->Fill(reco.pt_calib->at(jdx), dphi_reco);
+          }
+        }
       }
 
       for (const auto &[idx, ieta] : m_truth_jets)
@@ -995,6 +1171,19 @@ void JetJES::process_jets(size_t icent)
         h.h2Resp_raw[ieta][icent]->Fill(pt_truth, reco.pt->at(*best) / pt_truth);
         h.h2Resp_calib[ieta][icent]->Fill(pt_truth, reco.pt_calib->at(*best) / pt_truth);
         h.h2DeltaEta->Fill(pt_truth, reco.eta->at(*best) - eta_truth);
+
+        for (size_t ia : m_angles)
+        {
+          const double dphi_signed = signed_dphi(phi_truth, ed.psi2[ia]);
+          const size_t idphi = dphi_bin(std::abs(dphi_signed));
+          h.h2TruthMatchedDPhi[ia][icent]->Fill(pt_truth, std::abs(dphi_signed));
+          h.h2RespDPhi_raw[ia][idphi][icent]->Fill(pt_truth, reco.pt->at(*best) / pt_truth);
+          h.h2RespDPhi_calib[ia][idphi][icent]->Fill(pt_truth, reco.pt_calib->at(*best) / pt_truth);
+          if (pt_truth >= m_dphi_shift_pt_min)
+          {
+            h.h2DPhiShift[ia][icent]->Fill(dphi_signed, delta_phi(reco.phi->at(*best), phi_truth));
+          }
+        }
       }
 
       if (m_dump.is_open())
@@ -1303,6 +1492,40 @@ void JetJES::process_events()
           continue;
         }
         fill_event(EventType::CALO_V2);
+
+        // one common selection: the iteremb flow cuts apply to every UE method
+        if (m_has_iteremb)
+        {
+          if (ed.is_flow_failure_iteremb)
+          {
+            ++m_ctr["events_flow_failure_iteremb"];
+            continue;
+          }
+          fill_event(EventType::FLOW_PASS_ITEREMB);
+
+          if (std::abs(ed.calo_v2_iteremb) >= m_calo_v2_max)
+          {
+            ++m_ctr["events_calo_v2_iteremb"];
+            continue;
+          }
+          fill_event(EventType::CALO_V2_ITEREMB);
+        }
+
+        // calibrated event plane for every angle in the trees (and a finite Psi_2)
+        if (!m_angles.empty())
+        {
+          bool ep_ok = true;
+          for (size_t ia : m_angles)
+          {
+            ep_ok = ep_ok && ed.ep_status[ia] == 0 && std::isfinite(ed.psi2[ia]);
+          }
+          if (!ep_ok)
+          {
+            ++m_ctr["events_ep_not_calibrated"];
+            continue;
+          }
+          fill_event(EventType::EP_STATUS);
+        }
       }
     }
     // pT-hat sample window (MB: no truth, no window)
@@ -1422,7 +1645,7 @@ int main(int argc, const char *const argv[])
   if (argc < 3 || argc > 11)
   {
     std::cout << "Usage: " << argv[0] << " input_file calo_mbd_file [events] [output_directory] [lead_truth_pt_min] [lead_truth_pt_max] [sigma_cut] [verbosity] [mode] [dump_pt_min]" << std::endl;
-    std::cout << "  mode: 0 data+MC overlay made with flow (iter / iternf, Calo-MBD file required; default)" << std::endl;
+    std::cout << "  mode: 0 data+MC overlay made with flow (iter / iternf, + iteremb and the dphi histograms if in the trees; Calo-MBD file required; default)" << std::endl;
     std::cout << "        1 p+p MC (Fun4All_PP_JES; unsub / iternf, calo_mbd_file not used: pass none)" << std::endl;
     std::cout << "        2 Au+Au without flow (HIJING embedded MC or no-flow overlay; iternf; calo_mbd_file optional: none = no Calo-MBD cut)" << std::endl;
     std::cout << "        3 minimum-bias HIJING without truth (iternf; no window, no matching, OHCal fraction templates only; calo_mbd_file optional)" << std::endl;

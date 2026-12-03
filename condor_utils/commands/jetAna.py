@@ -17,7 +17,8 @@ OVERLAY_WINDOWS = {"Jet12": (12.0, 25.0), "Jet20": (25.0, 31.0), "Jet30": (31.0,
 # from the luminosity normalized leading truth R=0.4 jet spectra (hMaxPtTruthR04_all, filled before any window).
 HIJING_WINDOWS = {"Jet10": (10.0, 20.0), "Jet20": (20.0, 30.0), "Jet30": (30.0, -1.0)}
 
-# Jet-JES mode (9th argument): 0 data+MC overlay with flow (iter / iternf), 1 p+p MC (unsub / iternf),
+# Jet-JES mode (9th argument): 0 data+MC overlay with flow (iter / iternf; + iteremb and the event-plane dphi histograms
+# when in the trees), 1 p+p MC (unsub / iternf),
 # 2 Au+Au without flow (HIJING embedded MC or no-flow overlay, iternf), 3 minimum-bias HIJING without truth (iternf,
 # OHCal fraction templates only)
 JES_MODE_OVERLAY, JES_MODE_PP, JES_MODE_NOFLOW, JES_MODE_MB = 0, 1, 2, 3
@@ -45,7 +46,7 @@ def jes_mode_label(args):
         return "PYTHIA8 embedded in HIJING MC (iternf, no Calo-MBD cut)"
     if args.noflow:
         return "data+MC overlay without flow (iternf)"
-    return "data+MC overlay with flow (iter / iternf)"
+    return "data+MC overlay with flow (iter / iternf, + iteremb and the event-plane dphi histograms when in the trees)"
 
 def parse_window(text):
     """Parses SAMPLE=MIN,MAX (e.g. Jet20=20,30 or Jet40=40,-1) into (sample, (min, max))."""
