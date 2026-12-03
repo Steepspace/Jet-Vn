@@ -55,8 +55,8 @@ class JetValidationv3 : public SubsysReco
   void set_do_r03(bool b = true) { m_do_r03 = b; }
   void set_jet_pt_min(double pt_min) { m_jet_pt_min_cut = pt_min; }
 
-  void set_mult_r02_node_names(const std::string& raw, const std::string& calib) { m_recoJetName_mult_r02 = raw; m_recoJetName_mult_calib_r02 = calib; }
-  void set_mult_r03_node_names(const std::string& raw, const std::string& calib) { m_recoJetName_mult_r03 = raw; m_recoJetName_mult_calib_r03 = calib; }
+  void set_mult_r02_node_name(const std::string& name) { m_recoJetName_mult_r02 = name; }
+  void set_mult_r03_node_name(const std::string& name) { m_recoJetName_mult_r03 = name; }
   void set_mult_tower_node_names(const std::string& cemc, const std::string& ihcal, const std::string& ohcal) { m_towerNode_mult_cemc = cemc; m_towerNode_mult_ihcal = ihcal; m_towerNode_mult_ohcal = ohcal; }
 
   void set_jet_radii(const std::vector<float>& radii);
@@ -200,18 +200,12 @@ class JetValidationv3 : public SubsysReco
 
   std::string m_recoJetName_iter_r02{"AntiKt_Tower_r02_Sub1"};
   std::string m_recoJetName_mult_r02{"AntiKt_Tower_r02_MultSub1"};
-  std::string m_recoJetName_iter_calib_r02{"AntiKt_Tower_r02_Sub1_calib"};
-  std::string m_recoJetName_mult_calib_r02{"AntiKt_Tower_r02_MultSub1_calib"};
 
   std::string m_recoJetName_iter_r03{"AntiKt_Tower_r03_Sub1"};
   std::string m_recoJetName_mult_r03{"AntiKt_Tower_r03_MultSub1"};
-  std::string m_recoJetName_iter_calib_r03{"AntiKt_Tower_r03_Sub1_calib"};
-  std::string m_recoJetName_mult_calib_r03{"AntiKt_Tower_r03_MultSub1_calib"};
 
   std::string m_recoJetName_iternf_r02{"AntiKt_Tower_r02_NoFlowSub1"};
-  std::string m_recoJetName_iternf_calib_r02{"AntiKt_Tower_r02_NoFlowSub1_calib"};
   std::string m_recoJetName_iternf_r03{"AntiKt_Tower_r03_NoFlowSub1"};
-  std::string m_recoJetName_iternf_calib_r03{"AntiKt_Tower_r03_NoFlowSub1_calib"};
 
   std::string m_towerNode_iternf_cemc{"NOFLOW_TOWERINFO_CALIB_CEMC_RETOWER_SUB1"};
   std::string m_towerNode_iternf_ihcal{"NOFLOW_TOWERINFO_CALIB_HCALIN_SUB1"};
@@ -219,9 +213,7 @@ class JetValidationv3 : public SubsysReco
 
   // iteremb: node names of the "Emb" chain of HIJetReco.C (MakeHITowerJetsVariant)
   std::string m_recoJetName_iteremb_r02{"AntiKt_Tower_r02_EmbSub1"};
-  std::string m_recoJetName_iteremb_calib_r02{"AntiKt_Tower_r02_EmbSub1_calib"};
   std::string m_recoJetName_iteremb_r03{"AntiKt_Tower_r03_EmbSub1"};
-  std::string m_recoJetName_iteremb_calib_r03{"AntiKt_Tower_r03_EmbSub1_calib"};
 
   std::string m_towerNode_iteremb_cemc{"EMB_TOWERINFO_CALIB_CEMC_RETOWER_SUB1"};
   std::string m_towerNode_iteremb_ihcal{"EMB_TOWERINFO_CALIB_HCALIN_SUB1"};
@@ -234,18 +226,14 @@ class JetValidationv3 : public SubsysReco
   std::string m_towerNode_mult_ohcal{"MULTSUB_TOWERINFO_CALIB_HCALOUT_SUB1"};
 
   std::string m_recoJetName_multnf_r02{"AntiKt_Tower_r02_MultNoFlowSub1"};
-  std::string m_recoJetName_multnf_calib_r02{"AntiKt_Tower_r02_MultNoFlowSub1_calib"};
   std::string m_recoJetName_multnf_r03{"AntiKt_Tower_r03_MultNoFlowSub1"};
-  std::string m_recoJetName_multnf_calib_r03{"AntiKt_Tower_r03_MultNoFlowSub1_calib"};
 
   std::string m_towerNode_multnf_cemc{"MULTSUB_NOFLOW_TOWERINFO_CALIB_CEMC_RETOWER_SUB1"};
   std::string m_towerNode_multnf_ihcal{"MULTSUB_NOFLOW_TOWERINFO_CALIB_HCALIN_SUB1"};
   std::string m_towerNode_multnf_ohcal{"MULTSUB_NOFLOW_TOWERINFO_CALIB_HCALOUT_SUB1"};
 
   std::string m_recoJetName_unsub_r02{"AntiKt_TowerInfo_r02"};
-  std::string m_recoJetName_unsub_calib_r02{"AntiKt_TowerInfo_r02_calib"};
   std::string m_recoJetName_unsub_r03{"AntiKt_TowerInfo_r03"};
-  std::string m_recoJetName_unsub_calib_r03{"AntiKt_TowerInfo_r03_calib"};
 
   double m_jet_pt_min_cut{10};     // GeV
 

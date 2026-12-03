@@ -1,6 +1,7 @@
 #include "JetValidationv3.h"
 
 // -- c++
+#include <cmath>
 #include <format>
 #include <iostream>
 #include <limits>
@@ -423,28 +424,35 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     zvtx = vtx->get_z();
   }
 
-  auto fill_jets = [&](JetContainer* jets, JetContainer* jets_calib, JetData& jd, double jet_radius,
+  // pT_calib: written into the jet by JetCalib (Jet::get_pt_calib(), Jetv3);
+  // NaN when JetCalib did not run on this node -> false (abort the run)
+  auto fill_jets = [&](JetContainer* jets, JetData& jd, double jet_radius,
                        TowerInfoContainer* cemc_towers, TowerInfoContainer* ihcal_towers, TowerInfoContainer* ohcal_towers,
-                       const std::string& jet_label = "")
+                       const std::string& jet_label = "") -> bool
   {
     if (Verbosity() > 1)
     {
       std::cout << "JetValidationv3::process_jets - [Event " << event_id << "] [" << jet_label << "] (R=" << jet_radius
-                << ") Container sizes: raw=" << jets->size() << ", calib=" << jets_calib->size() << std::endl;
+                << ") Container size: " << jets->size() << std::endl;
     }
 
-    for (unsigned int i = 0; i < std::min(jets->size(), jets_calib->size()); ++i)
+    for (unsigned int i = 0; i < jets->size(); ++i)
     {
       auto *jet = jets->get_jet(i);
-      auto *jet_calib = jets_calib->get_jet(i);
 
-      if (!jet || !jet_calib)
+      if (!jet)
       {
         continue;
       }
 
       double pt = jet->get_pt();
-      double pt_calib = jet_calib->get_pt();
+      double pt_calib = jet->get_pt_calib();
+      if (std::isnan(pt_calib))
+      {
+        std::cout << "Aborting Run: " << jet_label << " jets have no calibrated pT (Jet::get_pt_calib() is NaN):"
+                  << " JetCalib did not run on this node, or it is not a JetContainerv3" << std::endl;
+        return false;
+      }
       double energy = jet->get_e();
       double phi = jet->get_phi();
       double eta = jet->get_eta();
@@ -676,9 +684,10 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (Verbosity() > 0 && !jd.pt.empty())
     {
       std::cout << "JetValidationv3::process_jets - [Event " << event_id << "] [" << jet_label << "] Total accepted jets: "
-                << jd.pt.size() << " / " << std::min(jets->size(), jets_calib->size())
+                << jd.pt.size() << " / " << jets->size()
                 << " (max pT_calib = " << jd.max_pt << " GeV/c)" << std::endl;
     }
+    return true;
   };
 
   if (m_do_iter)
@@ -701,25 +710,29 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (m_do_r02)
     {
       JetContainer *jets_iter_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iter_r02);
-      JetContainer *jets_iter_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iter_calib_r02);
-      if (!jets_iter_r02 || !jets_iter_calib_r02)
+      if (!jets_iter_r02)
       {
         std::cout << "Aborting Run: Iter R=0.2 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_iter_r02, jets_iter_calib_r02, m_data.iter_r02, 0.2, cemc_sub1, ihcal_sub1, ohcal_sub1, "Iter R=0.2");
+      if (!fill_jets(jets_iter_r02, m_data.iter_r02, 0.2, cemc_sub1, ihcal_sub1, ohcal_sub1, "Iter R=0.2"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
 
     if (m_do_r03)
     {
       JetContainer *jets_iter_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iter_r03);
-      JetContainer *jets_iter_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iter_calib_r03);
-      if (!jets_iter_r03 || !jets_iter_calib_r03)
+      if (!jets_iter_r03)
       {
         std::cout << "Aborting Run: Iter R=0.3 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_iter_r03, jets_iter_calib_r03, m_data.iter_r03, 0.3, cemc_sub1, ihcal_sub1, ohcal_sub1, "Iter R=0.3");
+      if (!fill_jets(jets_iter_r03, m_data.iter_r03, 0.3, cemc_sub1, ihcal_sub1, ohcal_sub1, "Iter R=0.3"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
   }
 
@@ -743,25 +756,29 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (m_do_r02)
     {
       JetContainer *jets_iternf_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iternf_r02);
-      JetContainer *jets_iternf_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iternf_calib_r02);
-      if (!jets_iternf_r02 || !jets_iternf_calib_r02)
+      if (!jets_iternf_r02)
       {
         std::cout << "Aborting Run: Iter NoFlow R=0.2 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_iternf_r02, jets_iternf_calib_r02, m_data.iternf_r02, 0.2, cemc_iternf, ihcal_iternf, ohcal_iternf, "IterNF R=0.2");
+      if (!fill_jets(jets_iternf_r02, m_data.iternf_r02, 0.2, cemc_iternf, ihcal_iternf, ohcal_iternf, "IterNF R=0.2"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
 
     if (m_do_r03)
     {
       JetContainer *jets_iternf_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iternf_r03);
-      JetContainer *jets_iternf_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iternf_calib_r03);
-      if (!jets_iternf_r03 || !jets_iternf_calib_r03)
+      if (!jets_iternf_r03)
       {
         std::cout << "Aborting Run: Iter NoFlow R=0.3 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_iternf_r03, jets_iternf_calib_r03, m_data.iternf_r03, 0.3, cemc_iternf, ihcal_iternf, ohcal_iternf, "IterNF R=0.3");
+      if (!fill_jets(jets_iternf_r03, m_data.iternf_r03, 0.3, cemc_iternf, ihcal_iternf, ohcal_iternf, "IterNF R=0.3"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
   }
 
@@ -785,25 +802,29 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (m_do_r02)
     {
       JetContainer *jets_iteremb_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_r02);
-      JetContainer *jets_iteremb_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_calib_r02);
-      if (!jets_iteremb_r02 || !jets_iteremb_calib_r02)
+      if (!jets_iteremb_r02)
       {
         std::cout << "Aborting Run: Iter Emb R=0.2 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_iteremb_r02, jets_iteremb_calib_r02, m_data.iteremb_r02, 0.2, cemc_iteremb, ihcal_iteremb, ohcal_iteremb, "IterEmb R=0.2");
+      if (!fill_jets(jets_iteremb_r02, m_data.iteremb_r02, 0.2, cemc_iteremb, ihcal_iteremb, ohcal_iteremb, "IterEmb R=0.2"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
 
     if (m_do_r03)
     {
       JetContainer *jets_iteremb_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_r03);
-      JetContainer *jets_iteremb_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_calib_r03);
-      if (!jets_iteremb_r03 || !jets_iteremb_calib_r03)
+      if (!jets_iteremb_r03)
       {
         std::cout << "Aborting Run: Iter Emb R=0.3 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_iteremb_r03, jets_iteremb_calib_r03, m_data.iteremb_r03, 0.3, cemc_iteremb, ihcal_iteremb, ohcal_iteremb, "IterEmb R=0.3");
+      if (!fill_jets(jets_iteremb_r03, m_data.iteremb_r03, 0.3, cemc_iteremb, ihcal_iteremb, ohcal_iteremb, "IterEmb R=0.3"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
   }
 
@@ -827,25 +848,29 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (m_do_r02)
     {
       JetContainer *jets_mult_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_mult_r02);
-      JetContainer *jets_mult_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_mult_calib_r02);
-      if (!jets_mult_r02 || !jets_mult_calib_r02)
+      if (!jets_mult_r02)
       {
         std::cout << "Aborting Run: Mult R=0.2 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_mult_r02, jets_mult_calib_r02, m_data.mult_r02, 0.2, cemc_mult, ihcal_mult, ohcal_mult, "Mult R=0.2");
+      if (!fill_jets(jets_mult_r02, m_data.mult_r02, 0.2, cemc_mult, ihcal_mult, ohcal_mult, "Mult R=0.2"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
 
     if (m_do_r03)
     {
       JetContainer *jets_mult_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_mult_r03);
-      JetContainer *jets_mult_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_mult_calib_r03);
-      if (!jets_mult_r03 || !jets_mult_calib_r03)
+      if (!jets_mult_r03)
       {
         std::cout << "Aborting Run: Mult R=0.3 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_mult_r03, jets_mult_calib_r03, m_data.mult_r03, 0.3, cemc_mult, ihcal_mult, ohcal_mult, "Mult R=0.3");
+      if (!fill_jets(jets_mult_r03, m_data.mult_r03, 0.3, cemc_mult, ihcal_mult, ohcal_mult, "Mult R=0.3"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
   }
 
@@ -869,25 +894,29 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (m_do_r02)
     {
       JetContainer *jets_multnf_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_multnf_r02);
-      JetContainer *jets_multnf_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_multnf_calib_r02);
-      if (!jets_multnf_r02 || !jets_multnf_calib_r02)
+      if (!jets_multnf_r02)
       {
         std::cout << "Aborting Run: Mult NoFlow R=0.2 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_multnf_r02, jets_multnf_calib_r02, m_data.multnf_r02, 0.2, cemc_multnf, ihcal_multnf, ohcal_multnf, "MultNF R=0.2");
+      if (!fill_jets(jets_multnf_r02, m_data.multnf_r02, 0.2, cemc_multnf, ihcal_multnf, ohcal_multnf, "MultNF R=0.2"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
 
     if (m_do_r03)
     {
       JetContainer *jets_multnf_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_multnf_r03);
-      JetContainer *jets_multnf_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_multnf_calib_r03);
-      if (!jets_multnf_r03 || !jets_multnf_calib_r03)
+      if (!jets_multnf_r03)
       {
         std::cout << "Aborting Run: Mult NoFlow R=0.3 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_multnf_r03, jets_multnf_calib_r03, m_data.multnf_r03, 0.3, cemc_multnf, ihcal_multnf, ohcal_multnf, "MultNF R=0.3");
+      if (!fill_jets(jets_multnf_r03, m_data.multnf_r03, 0.3, cemc_multnf, ihcal_multnf, ohcal_multnf, "MultNF R=0.3"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
   }
 
@@ -911,25 +940,29 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     if (m_do_r02)
     {
       JetContainer *jets_unsub_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_unsub_r02);
-      JetContainer *jets_unsub_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_unsub_calib_r02);
-      if (!jets_unsub_r02 || !jets_unsub_calib_r02)
+      if (!jets_unsub_r02)
       {
         std::cout << "Aborting Run: Unsub R=0.2 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_unsub_r02, jets_unsub_calib_r02, m_data.unsub_r02, 0.2, cemc_unsub, ihcal_unsub, ohcal_unsub, "Unsub R=0.2");
+      if (!fill_jets(jets_unsub_r02, m_data.unsub_r02, 0.2, cemc_unsub, ihcal_unsub, ohcal_unsub, "Unsub R=0.2"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
 
     if (m_do_r03)
     {
       JetContainer *jets_unsub_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_unsub_r03);
-      JetContainer *jets_unsub_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_unsub_calib_r03);
-      if (!jets_unsub_r03 || !jets_unsub_calib_r03)
+      if (!jets_unsub_r03)
       {
         std::cout << "Aborting Run: Unsub R=0.3 Jets Info null" << std::endl;
         return Fun4AllReturnCodes::ABORTRUN;
       }
-      fill_jets(jets_unsub_r03, jets_unsub_calib_r03, m_data.unsub_r03, 0.3, cemc_unsub, ihcal_unsub, ohcal_unsub, "Unsub R=0.3");
+      if (!fill_jets(jets_unsub_r03, m_data.unsub_r03, 0.3, cemc_unsub, ihcal_unsub, ohcal_unsub, "Unsub R=0.3"))
+      {
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
     }
   }
 

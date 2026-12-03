@@ -324,6 +324,9 @@ void MakeHITowerJets()
   towerjetreco->Verbosity(verbosity);
   se->registerSubsystem(towerjetreco);
 
+  // JetCalib (all chains below too) writes the calibrated pT into the input jets
+  // (Jet::get_pt_calib(), needs the JetContainerv3 / Jetv3 that JetReco creates);
+  // no separate _calib jet node is made
   if (Enable::HIJETS_TOWER_CALIB)
   {
     for (const float R : HIJETS::jet_radii)
@@ -331,7 +334,6 @@ void MakeHITowerJets()
       int r_int = static_cast<int>(std::round(R * 10));
       JetCalib* jetCalib = new JetCalib(Form("JetCalib_Tower_r%02d_Sub1", r_int));
       jetCalib->set_InputNode(Form("%s_Tower_r%02d_Sub1", HIJETS::algo_prefix.c_str(), r_int));
-      jetCalib->set_OutputNode(Form("%s_Tower_r%02d_Sub1_calib", HIJETS::algo_prefix.c_str(), r_int));
       jetCalib->set_JetRadius(R);
       jetCalib->set_ApplyZvrtxDependentCalib(true);
       jetCalib->set_ApplyEtaDependentCalib(true);
@@ -450,7 +452,6 @@ void MakeHITowerJetsMultSub()
       int r_int = static_cast<int>(std::round(R * 10));
       JetCalib* jetCalib = new JetCalib(Form("JetCalib_Tower_r%02d_MultSub1", r_int));
       jetCalib->set_InputNode(Form("%s_Tower_r%02d_MultSub1", HIJETS::algo_prefix.c_str(), r_int));
-      jetCalib->set_OutputNode(Form("%s_Tower_r%02d_MultSub1_calib", HIJETS::algo_prefix.c_str(), r_int));
       jetCalib->set_JetRadius(R);
       jetCalib->set_ApplyZvrtxDependentCalib(true);
       jetCalib->set_ApplyEtaDependentCalib(true);
@@ -529,7 +530,6 @@ void MakeHITowerJetsMultSubNoFlow()
       int r_int = static_cast<int>(std::round(R * 10));
       JetCalib* jetCalib = new JetCalib(Form("JetCalib_Tower_r%02d_MultNoFlowSub1", r_int));
       jetCalib->set_InputNode(Form("%s_Tower_r%02d_MultNoFlowSub1", HIJETS::algo_prefix.c_str(), r_int));
-      jetCalib->set_OutputNode(Form("%s_Tower_r%02d_MultNoFlowSub1_calib", HIJETS::algo_prefix.c_str(), r_int));
       jetCalib->set_JetRadius(R);
       jetCalib->set_ApplyZvrtxDependentCalib(true);
       jetCalib->set_ApplyEtaDependentCalib(true);
@@ -637,7 +637,6 @@ void MakeHITowerJetsVariant(const std::string &tag, int flow, const std::string 
       int r_int = static_cast<int>(std::round(R * 10));
       JetCalib* jetCalib = new JetCalib(Form("JetCalib_Tower_r%02d_%sSub1", r_int, tag.c_str()));
       jetCalib->set_InputNode(Form("%s_Tower_r%02d_%sSub1", HIJETS::algo_prefix.c_str(), r_int, tag.c_str()));
-      jetCalib->set_OutputNode(Form("%s_Tower_r%02d_%sSub1_calib", HIJETS::algo_prefix.c_str(), r_int, tag.c_str()));
       jetCalib->set_JetRadius(R);
       jetCalib->set_ApplyZvrtxDependentCalib(true);
       jetCalib->set_ApplyEtaDependentCalib(true);
@@ -685,7 +684,6 @@ void MakeHITowerJetsNoBkg()
       int r_int = static_cast<int>(std::round(R * 10));
       JetCalib* jetCalib = new JetCalib(Form("JetCalib_TowerInfo_r%02d", r_int));
       jetCalib->set_InputNode(Form("%s_TowerInfo_r%02d", HIJETS::algo_prefix.c_str(), r_int));
-      jetCalib->set_OutputNode(Form("%s_TowerInfo_r%02d_calib", HIJETS::algo_prefix.c_str(), r_int));
       jetCalib->set_JetRadius(R);
       jetCalib->set_ApplyZvrtxDependentCalib(true);
       jetCalib->set_ApplyEtaDependentCalib(true);
