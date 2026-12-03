@@ -201,6 +201,14 @@ int JetValidationv3::Init([[maybe_unused]] PHCompositeNode *topNode)
     book_radii(m_data.iternf_r02, m_data.iternf_r03, "iternf");
   }
 
+  if (m_do_iter_emb)
+  {
+    tree->Branch("seeds_iteremb", &m_data.seeds_iteremb);
+    tree->Branch("calo_v2_iteremb", &m_data.calo_v2_iteremb);
+    tree->Branch("is_flow_failure_iteremb", &m_data.is_flow_failure_iteremb);
+    book_radii(m_data.iteremb_r02, m_data.iteremb_r03, "iteremb");
+  }
+
   if (m_do_mult)
   {
     tree->Branch("seeds_mult", &m_data.seeds_mult);
@@ -332,6 +340,28 @@ int JetValidationv3::process_UE(PHCompositeNode *topNode)
     if (Verbosity() > 0)
     {
       std::cout << "JetValidationv3::process_UE - [Event " << event_id << "] [IterNF] seeds: " << m_data.seeds_iternf << std::endl;
+    }
+  }
+
+  if (m_do_iter_emb)
+  {
+    TowerBackground* towerBkg_iteremb = findNode::getClass<TowerBackground>(topNode, m_bkgNode_iteremb);
+    if (!towerBkg_iteremb)
+    {
+      std::cout << "Aborting Run: Iter Emb Background Info null (" << m_bkgNode_iteremb << ")" << std::endl;
+      return Fun4AllReturnCodes::ABORTRUN;
+    }
+
+    m_data.is_flow_failure_iteremb = towerBkg_iteremb->get_flow_failure_flag();
+    m_data.calo_v2_iteremb = towerBkg_iteremb->get_v2();
+    m_data.seeds_iteremb = towerBkg_iteremb->get_nHIRecoSeedsSub();
+
+    if (Verbosity() > 0)
+    {
+      std::cout << "JetValidationv3::process_UE - [Event " << event_id << "] [IterEmb] seeds: " << m_data.seeds_iteremb
+                << " | v2: " << m_data.calo_v2_iteremb
+                << " | Psi2: " << towerBkg_iteremb->get_Psi2()
+                << " | flow_fail: " << m_data.is_flow_failure_iteremb << std::endl;
     }
   }
 
@@ -735,6 +765,48 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     }
   }
 
+  if (m_do_iter_emb)
+  {
+    TowerInfoContainer* cemc_iteremb = nullptr;
+    TowerInfoContainer* ihcal_iteremb = nullptr;
+    TowerInfoContainer* ohcal_iteremb = nullptr;
+    if (m_do_detailed || m_do_timing || m_do_lead_const)
+    {
+      cemc_iteremb = findNode::getClass<TowerInfoContainer>(topNode, m_towerNode_iteremb_cemc);
+      ihcal_iteremb = findNode::getClass<TowerInfoContainer>(topNode, m_towerNode_iteremb_ihcal);
+      ohcal_iteremb = findNode::getClass<TowerInfoContainer>(topNode, m_towerNode_iteremb_ohcal);
+    }
+    if ((m_do_timing || m_do_lead_const) && (!cemc_iteremb || !ihcal_iteremb || !ohcal_iteremb))
+    {
+      std::cout << "Aborting Run: Iter Emb Tower Info null" << std::endl;
+      return Fun4AllReturnCodes::ABORTRUN;
+    }
+
+    if (m_do_r02)
+    {
+      JetContainer *jets_iteremb_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_r02);
+      JetContainer *jets_iteremb_calib_r02 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_calib_r02);
+      if (!jets_iteremb_r02 || !jets_iteremb_calib_r02)
+      {
+        std::cout << "Aborting Run: Iter Emb R=0.2 Jets Info null" << std::endl;
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
+      fill_jets(jets_iteremb_r02, jets_iteremb_calib_r02, m_data.iteremb_r02, 0.2, cemc_iteremb, ihcal_iteremb, ohcal_iteremb, "IterEmb R=0.2");
+    }
+
+    if (m_do_r03)
+    {
+      JetContainer *jets_iteremb_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_r03);
+      JetContainer *jets_iteremb_calib_r03 = findNode::getClass<JetContainer>(topNode, m_recoJetName_iteremb_calib_r03);
+      if (!jets_iteremb_r03 || !jets_iteremb_calib_r03)
+      {
+        std::cout << "Aborting Run: Iter Emb R=0.3 Jets Info null" << std::endl;
+        return Fun4AllReturnCodes::ABORTRUN;
+      }
+      fill_jets(jets_iteremb_r03, jets_iteremb_calib_r03, m_data.iteremb_r03, 0.3, cemc_iteremb, ihcal_iteremb, ohcal_iteremb, "IterEmb R=0.3");
+    }
+  }
+
   if (m_do_mult)
   {
     TowerInfoContainer* cemc_mult = nullptr;
@@ -867,7 +939,7 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
 //____________________________________________________________________________..
 int JetValidationv3::process_event(PHCompositeNode *topNode)
 {
-  if (m_do_iter || m_do_iter_noflow || m_do_mult || m_do_mult_noflow)
+  if (m_do_iter || m_do_iter_noflow || m_do_iter_emb || m_do_mult || m_do_mult_noflow)
   {
     int ret = process_UE(topNode);
     if (ret)
@@ -876,7 +948,7 @@ int JetValidationv3::process_event(PHCompositeNode *topNode)
     }
   }
 
-  if (m_do_iter || m_do_iter_noflow || m_do_mult || m_do_mult_noflow || m_do_unsub)
+  if (m_do_iter || m_do_iter_noflow || m_do_iter_emb || m_do_mult || m_do_mult_noflow || m_do_unsub)
   {
     int ret = process_jets(topNode);
     if (ret)
@@ -919,6 +991,21 @@ int JetValidationv3::ResetEvent([[maybe_unused]] PHCompositeNode *topNode)
     if (m_do_r03)
     {
       m_data.iternf_r03.clear();
+    }
+  }
+
+  if (m_do_iter_emb)
+  {
+    m_data.seeds_iteremb = 0;
+    m_data.calo_v2_iteremb = 9999;
+    m_data.is_flow_failure_iteremb = false;
+    if (m_do_r02)
+    {
+      m_data.iteremb_r02.clear();
+    }
+    if (m_do_r03)
+    {
+      m_data.iteremb_r03.clear();
     }
   }
 

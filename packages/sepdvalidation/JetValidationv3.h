@@ -41,6 +41,8 @@ class JetValidationv3 : public SubsysReco
   void set_do_unsub(bool b = true) { m_do_unsub = b; }
   void set_do_iter(bool b = true) { m_do_iter = b; }
   void set_do_iter_noflow(bool b = true) { m_do_iter_noflow = b; }
+  // second flow-modulated iterative chain ("iteremb": data+MC overlay, Psi_2 from the data+MC sEPD)
+  void set_do_iter_emb(bool b = true) { m_do_iter_emb = b; }
   void set_do_mult(bool b = true) { m_do_mult = b; }
   void set_do_mult_noflow(bool b = true) { m_do_mult_noflow = b; }
   void set_do_detailed(bool b = true) { m_do_detailed = b; }
@@ -64,6 +66,7 @@ class JetValidationv3 : public SubsysReco
   bool get_do_unsub() const { return m_do_unsub; }
   bool get_do_iter() const { return m_do_iter; }
   bool get_do_iter_noflow() const { return m_do_iter_noflow; }
+  bool get_do_iter_emb() const { return m_do_iter_emb; }
   bool get_do_mult() const { return m_do_mult; }
   bool get_do_mult_noflow() const { return m_do_mult_noflow; }
   bool get_do_detailed() const { return m_do_detailed; }
@@ -159,19 +162,23 @@ class JetValidationv3 : public SubsysReco
   struct EventData
   {
     // UE
-    // key: iter   -> UE Iterative Method
-    //      iternf -> UE Iterative Method w/o flow modulation
-    //      mult   -> UE Multiplicity Method (New)
-    //      multnf -> UE Multiplicity Method w/o flow modulation
+    // key: iter    -> UE Iterative Method
+    //      iternf  -> UE Iterative Method w/o flow modulation
+    //      iteremb -> UE Iterative Method, flow modulated with the Psi_2 of the data+MC sEPD (overlay)
+    //      mult    -> UE Multiplicity Method (New)
+    //      multnf  -> UE Multiplicity Method w/o flow modulation
     float calo_v2_iter{0};
+    float calo_v2_iteremb{0};
     float calo_v2_mult{0};
 
     int seeds_iter{0};
     int seeds_iternf{0};
+    int seeds_iteremb{0};
     int seeds_mult{0};
     int seeds_multnf{0};
 
     bool is_flow_failure_iter{false};
+    bool is_flow_failure_iteremb{false};
     bool is_flow_failure_mult{false};
 
     // jets
@@ -179,6 +186,8 @@ class JetValidationv3 : public SubsysReco
     JetData iter_r03;
     JetData iternf_r02;
     JetData iternf_r03;
+    JetData iteremb_r02;
+    JetData iteremb_r03;
     JetData mult_r02;
     JetData mult_r03;
     JetData multnf_r02;
@@ -208,6 +217,18 @@ class JetValidationv3 : public SubsysReco
   std::string m_towerNode_iternf_ihcal{"NOFLOW_TOWERINFO_CALIB_HCALIN_SUB1"};
   std::string m_towerNode_iternf_ohcal{"NOFLOW_TOWERINFO_CALIB_HCALOUT_SUB1"};
 
+  // iteremb: node names of the "Emb" chain of HIJetReco.C (MakeHITowerJetsVariant)
+  std::string m_recoJetName_iteremb_r02{"AntiKt_Tower_r02_EmbSub1"};
+  std::string m_recoJetName_iteremb_calib_r02{"AntiKt_Tower_r02_EmbSub1_calib"};
+  std::string m_recoJetName_iteremb_r03{"AntiKt_Tower_r03_EmbSub1"};
+  std::string m_recoJetName_iteremb_calib_r03{"AntiKt_Tower_r03_EmbSub1_calib"};
+
+  std::string m_towerNode_iteremb_cemc{"EMB_TOWERINFO_CALIB_CEMC_RETOWER_SUB1"};
+  std::string m_towerNode_iteremb_ihcal{"EMB_TOWERINFO_CALIB_HCALIN_SUB1"};
+  std::string m_towerNode_iteremb_ohcal{"EMB_TOWERINFO_CALIB_HCALOUT_SUB1"};
+
+  std::string m_bkgNode_iteremb{"TowerInfoBackground_EmbSub2"};
+
   std::string m_towerNode_mult_cemc{"MULTSUB_TOWERINFO_CALIB_CEMC_RETOWER_SUB1"};
   std::string m_towerNode_mult_ihcal{"MULTSUB_TOWERINFO_CALIB_HCALIN_SUB1"};
   std::string m_towerNode_mult_ohcal{"MULTSUB_TOWERINFO_CALIB_HCALOUT_SUB1"};
@@ -236,6 +257,7 @@ class JetValidationv3 : public SubsysReco
   bool m_do_unsub{true};
   bool m_do_iter{true};
   bool m_do_iter_noflow{false};
+  bool m_do_iter_emb{false};
   bool m_do_mult{true};
   bool m_do_mult_noflow{false};
   bool m_do_detailed{false};
