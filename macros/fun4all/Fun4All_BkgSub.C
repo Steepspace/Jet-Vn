@@ -17,6 +17,7 @@
 #include <globalvertex/GlobalVertexReco.h>
 #include <centrality/CentralityReco.h>
 #include <calotrigger/MinimumBiasClassifier.h>
+#include <caloembedding/CombineTowerInfo.h>
 
 #include <ffamodules/CDBInterface.h>
 #include <ffamodules/FlagHandler.h>
@@ -50,6 +51,7 @@
 #include "Provenance.C"
 
 R__LOAD_LIBRARY(libg4detectors_io.so)
+R__LOAD_LIBRARY(libCaloEmbedding.so)
 R__LOAD_LIBRARY(libsEPDValidation.so)
 R__LOAD_LIBRARY(libTreeFiller.so)
 
@@ -72,14 +74,21 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
                     const std::string &overlay_dst_calo = "",
                     const std::string &overlay_dst_truth_jet = "",
                     float jet_pt_min = 10.0F,
-                    float truth_jet_pt_min = 5.0F)
+                    float truth_jet_pt_min = 5.0F,
+                    const std::string &overlay_dst_global = "")
 {
   // data+MC overlay: flist_dst_calofit is the data-only DST_CALOFITTING of the overlay sample
   // (event aligned with the overlay DSTs), flist_dst_zdc/sepd the data ZDC/sEPD DSTs of the same
   // segment. The calo towers are swapped for the embedded MC+data towers of DST_CALO, everything
   // else is reconstructed exactly as in data.
+  // With do_flow == 3 the overlay also needs DST_GLOBAL (overlay_dst_global), for the MC-only sEPD
+  // towers (TOWERINFO_CALIB_EPD): they are added to our data sEPD towers (TOWERINFO_CALIB_SEPD_EMB)
+  // and give a second event plane (EventplaneinfoMap_Emb) and a second flow-modulated jet chain.
   bool is_overlay = !overlay_dst_calo.empty() && overlay_dst_calo != "none";
   bool is_single_dst = flist_dst_zdc.empty() || flist_dst_zdc == "none";
+  bool has_overlay_global = !overlay_dst_global.empty() && overlay_dst_global != "none";
+  // overlay with sEPD flow: Psi_2 from the data sEPD (iter) and from the data+MC sEPD (iteremb)
+  bool do_emb = is_overlay && do_flow == 3;
 
   // Extract runnumber and segment from first file within list
   int runnumber = 0;
@@ -167,10 +176,25 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
     }
     // do_flow == 0: no event plane (no EpdReco / EventPlaneReco, input_QVecCalib unused) and only the iterative
     // jets without flow modulation are stored, under "iter" (no "iternf" chain)
+    // do_flow == 3: iter (Psi_2 from the data sEPD), iteremb (Psi_2 from the data+MC sEPD) and iternf
+    if (do_flow != 0 && do_flow != 3)
+    {
+      std::cout << "Error: overlay mode supports do_flow 0 or 3, not " << do_flow << std::endl;
+      return;
+    }
+    if (do_emb && !has_overlay_global)
+    {
+      std::cout << "Error: overlay mode with do_flow == 3 needs the DST_GLOBAL input (MC sEPD towers)" << std::endl;
+      return;
+    }
 
-    const std::vector<std::pair<std::string, std::string>> overlay_inputs = {
+    std::vector<std::pair<std::string, std::string>> overlay_inputs = {
         {"calo", overlay_dst_calo},
         {"truth jet", overlay_dst_truth_jet}};
+    if (do_emb)
+    {
+      overlay_inputs.emplace_back("global", overlay_dst_global);
+    }
 
     for (const auto& [name, path] : overlay_inputs)
     {
@@ -203,6 +227,7 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
     std::cout << "input sepd: " << flist_dst_sepd << std::endl;
     std::cout << "input calo (data+MC): " << overlay_dst_calo << std::endl;
     std::cout << "input truth jet: " << overlay_dst_truth_jet << std::endl;
+    std::cout << "input global (MC sEPD): " << (do_emb ? overlay_dst_global : std::string("not read")) << std::endl;
   }
   else if (is_single_dst)
   {
@@ -280,7 +305,12 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
     truth_jet_validation->set_jet_pt_min(truth_jet_pt_min);
     truth_jet_validation->set_data_topnode("TOP");
     // data events dropped by the overlay production are skipped by pushing back the MC inputs
-    truth_jet_validation->set_mc_input_managers({"calo", "truthjet"});
+    std::vector<std::string> mc_inputs = {"calo", "truthjet"};
+    if (do_emb)
+    {
+      mc_inputs.emplace_back("global");
+    }
+    truth_jet_validation->set_mc_input_managers(mc_inputs);
     truth_jet_validation->Verbosity(Fun4AllBase::VERBOSITY_QUIET);
     se->registerSubsystem(truth_jet_validation, "TOPMC");
   }
@@ -294,6 +324,21 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
   {
     EpdReco* epdreco = new EpdReco();
     se->registerSubsystem(epdreco);
+  }
+
+  // overlay: data+MC sEPD towers = our data towers + the MC-only towers of DST_GLOBAL (MIP units,
+  // same channel map), channel by channel. Built here rather than read from DST_GLOBAL
+  // (TOWERINFO_COMBINED_SEPD): the data part there comes from the overlay's own waveform fit, which
+  // differs from the production sEPD by a few % (3.7% in total charge, OutDir0 of run 72955).
+  if (do_emb)
+  {
+    CombineTowerInfo* comb_sepd = new CombineTowerInfo("CombineSEPD_Emb");
+    comb_sepd->set_inputNodeA("TOWERINFO_CALIB_SEPD");
+    comb_sepd->set_inputNodeB("TOWERINFO_CALIB_EPD");
+    comb_sepd->set_outputNode("TOWERINFO_CALIB_SEPD_EMB");
+    // composite node of TOWERINFO_CALIB_SEPD (EpdReco), where the output goes
+    comb_sepd->set_detector("SEPD");
+    se->registerSubsystem(comb_sepd);
   }
 
   // Official vertex storage
@@ -333,6 +378,11 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
   {
     Process_EventPlane_Reco(input_QVecCalib);
   }
+  // overlay: event plane of the data+MC sEPD, same (data) Q vector calibration
+  if (do_emb)
+  {
+    Process_EventPlane_Reco(input_QVecCalib, "TOWERINFO_CALIB_SEPD_EMB", HIJETS::eventplane_node_emb);
+  }
 
   // Jet Reco
   // Enable::HIJETS_VERBOSITY = 10;
@@ -347,6 +397,8 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
   // with do_flow == 0 the default iterative/mult chains are already no-flow
   Enable::HIJETS_TOWER_NOFLOW = (do_flow != 0);
   Enable::HIJETS_TOWER_MULTSUB_NOFLOW = do_mult && (do_flow != 0);
+  // overlay: 2nd flow-modulated iterative chain with the data+MC sEPD Psi_2 (iteremb)
+  Enable::HIJETS_TOWER_EMB = do_emb;
   HIJetReco();
 
   // Calo QA
@@ -367,11 +419,27 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
   global_qa->Verbosity(Fun4AllBase::VERBOSITY_QUIET);
   se->registerSubsystem(global_qa);
 
+  // overlay: event plane and sEPD charge of the data+MC sEPD (psi2_NS_emb, sepd_charge_*_emb, ...)
+  if (do_emb)
+  {
+    GlobalQA* global_qa_emb = new GlobalQA("GlobalQA_Emb");
+    global_qa_emb->set_ep_node(HIJETS::eventplane_node_emb);
+    global_qa_emb->set_sepd_node("TOWERINFO_CALIB_SEPD_EMB");
+    global_qa_emb->set_name_suffix("_emb");
+    global_qa_emb->set_do_ep(true);
+    global_qa_emb->set_do_sepd(true);
+    global_qa_emb->set_do_mbd(false);
+    global_qa_emb->set_do_hist(false);
+    global_qa_emb->Verbosity(Fun4AllBase::VERBOSITY_QUIET);
+    se->registerSubsystem(global_qa_emb);
+  }
+
   // Jet Validation
   JetValidationv3* jet_validation = new JetValidationv3();
   jet_validation->set_do_unsub(Enable::HIJETS_TOWER_NOBKG);
   jet_validation->set_do_mult(do_mult);
   jet_validation->set_do_iter_noflow(Enable::HIJETS_TOWER_NOFLOW);
+  jet_validation->set_do_iter_emb(Enable::HIJETS_TOWER_EMB);
   jet_validation->set_do_mult_noflow(Enable::HIJETS_TOWER_MULTSUB_NOFLOW);
   jet_validation->set_do_detailed(do_detailed);
   jet_validation->set_do_timing(true);
@@ -459,6 +527,17 @@ void Fun4All_BkgSub(const std::string &flist_dst_calofit = "DST_CALOFITTING_run3
     Fun4AllInputManager* in_truthjet = new Fun4AllNoSyncDstInputManager("truthjet", "DST", "TOPMC");
     in_truthjet->AddFile(overlay_dst_truth_jet);
     se->registerInputManager(in_truthjet);
+
+    // MC-only sEPD towers, same file order as DST_CALO. Only that node is read: DST_GLOBAL also
+    // holds data reco nodes (GlobalVertexMap, CentralityInfo, MbdOut, ...) that would replace ours.
+    if (do_emb)
+    {
+      Fun4AllInputManager* in_global = new Fun4AllNoSyncDstInputManager("global");
+      in_global->BranchSelect("*", 0);
+      in_global->BranchSelect("DST#EPD#TOWERINFO_CALIB_EPD", 1);
+      in_global->AddFile(overlay_dst_global);
+      se->registerInputManager(in_global);
+    }
   }
   else if (is_single_dst)
   {

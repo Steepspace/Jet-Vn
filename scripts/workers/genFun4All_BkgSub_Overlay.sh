@@ -47,6 +47,7 @@ if [[ $(echo "$input_calofit" | grep -c .) -ne 1 ]]; then
 fi
 
 file_calofit=$(basename "$input_calofit")
+file_global=$(basename "$input_global")
 file_jet=$(basename "$input_jet")
 file_calo=$(basename "$input_calo")
 file_zdc=$(basename "$input_zdc")
@@ -80,7 +81,12 @@ then
     # Ensure failure log directory exists
     mkdir -p "$submitDir/failures"
 
-    for dst in "$input_calofit" "$input_zdc" "$input_sepd" "$input_calo" "$input_jet"; do
+    # DST_GLOBAL (MC-only sEPD towers) is read only for the data+MC sEPD event plane (do_flow 3)
+    dsts=("$input_calofit" "$input_zdc" "$input_sepd" "$input_calo" "$input_jet")
+    if [[ "$do_flow" == "3" ]]; then
+        dsts+=("$input_global")
+    fi
+    for dst in "${dsts[@]}"; do
         if ! cp -v "$dst" .; then
             echo "Error: Failed to copy $dst at $(date) on $(hostname)" >&2
             echo "copy failure for $dst on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"
@@ -100,7 +106,11 @@ fi
 
 # Check the local copies before running: the overlay production may still be writing an OutDir.
 # A failed check is logged for resubmission.
-check_out=$(root -b -l -q "$input_check_macro(\"$file_calofit\", \"$file_calo\", \"$file_jet\")" 2>&1)
+check_global=""
+if [[ "$do_flow" == "3" ]]; then
+    check_global="$file_global"
+fi
+check_out=$(root -b -l -q "$input_check_macro(\"$file_calofit\", \"$file_calo\", \"$file_jet\", \"$check_global\")" 2>&1)
 check_exit=$?
 echo "$check_out"
 if [[ $check_exit -ne 0 ]] || ! grep -q "^INPUT_CHECK_OK" <<< "$check_out"; then
@@ -119,9 +129,13 @@ printenv
 
 mkdir -p "$outdir/hist" "$outdir/tree"
 
-# mult is off in overlay mode
+# mult is off in overlay mode; DST_GLOBAL only with do_flow 3 (iteremb)
+macro_global="none"
+if [[ "$do_flow" == "3" ]]; then
+    macro_global="$file_global"
+fi
 echo "Starting ROOT macro at $(date) on $(hostname)"
-root -b -l -q "$f4a_macro(\"$file_calofit\", \"$file_zdc\", \"$file_sepd\", \"$calib_file\", \"$outdir/hist/$output\", \"$outdir/tree/$output_tree\", $do_flow, $nEvents, 0, 0, \"$dbtag\", \"$eta_calib_file\", \"\", $do_rcone, 0, \"\", \"$file_calo\", \"$file_jet\", $jet_pt_min, $truth_jet_pt_min)"
+root -b -l -q "$f4a_macro(\"$file_calofit\", \"$file_zdc\", \"$file_sepd\", \"$calib_file\", \"$outdir/hist/$output\", \"$outdir/tree/$output_tree\", $do_flow, $nEvents, 0, 0, \"$dbtag\", \"$eta_calib_file\", \"\", $do_rcone, 0, \"\", \"$file_calo\", \"$file_jet\", $jet_pt_min, $truth_jet_pt_min, \"$macro_global\")"
 
 root_exit=$?
 if [ $root_exit -ne 0 ]; then
