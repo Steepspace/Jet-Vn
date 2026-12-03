@@ -62,19 +62,24 @@ bool CheckEventPlaneCalibRun(const std::string &calib, int runnumber)
 
 // ----------------------------------------------------------------------------
 //! Register EventPlaneReco. calib: direct path to the Q vector calibration file,
-//! or "default" / empty to use the CDB.
+//! or "default" / empty to use the CDB. node_input: calibrated sEPD towers, node_output:
+//! event plane map (empty: the EVENTPLANE defaults). A second instance needs its own
+//! output node and module name (data+MC overlay: TOWERINFO_CALIB_SEPD_EMB -> EventplaneinfoMap_Emb).
 // ----------------------------------------------------------------------------
-void Process_EventPlane_Reco(const std::string &calib = "default")
+void Process_EventPlane_Reco(const std::string &calib = "default",
+                             const std::string &node_input = "",
+                             const std::string &node_output = "")
 {
   Fun4AllServer *se = Fun4AllServer::instance();
 
-  EventPlaneReco *epreco = new EventPlaneReco();
+  const std::string out = node_output.empty() ? EVENTPLANE::node_output : node_output;
+  EventPlaneReco *epreco = new EventPlaneReco(out == EVENTPLANE::node_output ? "EventPlaneReco" : "EventPlaneReco_" + out);
   if (!calib.empty() && calib != "default")
   {
     epreco->set_directURL_EventPlaneCalib(calib);
   }
-  epreco->set_inputNode(EVENTPLANE::node_input);
-  epreco->set_EventPlaneInfoNodeName(EVENTPLANE::node_output);
+  epreco->set_inputNode(node_input.empty() ? EVENTPLANE::node_input : node_input);
+  epreco->set_EventPlaneInfoNodeName(out);
   se->registerSubsystem(epreco);
 }
 

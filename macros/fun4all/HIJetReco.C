@@ -30,6 +30,8 @@
 
 #include <fun4all/Fun4AllServer.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -54,6 +56,7 @@ namespace Enable
   bool HIJETS_TOWER_MULTSUB = false; ///< make multi-sub tower jets
   bool HIJETS_TOWER_NOBKG = false;   ///< make unsubtracted (raw) tower jets
   bool HIJETS_TOWER_NOFLOW = false;  ///< make iterative-sub tower jets w/o flow modulation (requires HIJETS_TOWER)
+  bool HIJETS_TOWER_EMB = false;     ///< make a 2nd flow-modulated iterative-sub chain ("Emb") with Psi_2 from HIJETS::eventplane_node_emb (requires HIJETS_TOWER, do_flow == 3)
   bool HIJETS_TOWER_MULTSUB_NOFLOW = false;  ///< make multi-sub tower jets w/o flow modulation (requires HIJETS_TOWER_MULTSUB)
   bool HIJETS_TOWER_CALIB = true;    ///< apply jet calibration
   bool HIJETS_TRACK = false;  ///< make track jets
@@ -74,6 +77,10 @@ namespace HIJETS
   ///! Event plane map read by the flow-modulated background (made by EventPlaneReco,
   ///! registered by the calling macro, see EventPlane_Reco.C)
   std::string eventplane_node_output = "EventplaneinfoMap";
+
+  ///! Event plane map of the "Emb" chain (Enable::HIJETS_TOWER_EMB): data+MC overlay,
+  ///! Psi_2 from the data+MC sEPD towers
+  std::string eventplane_node_emb = "EventplaneinfoMap_Emb";
 
   ///! sets direct path to eta-shape calibration file (optional)
   std::string eta_calib_direct_path = "";
@@ -535,11 +542,15 @@ void MakeHITowerJetsMultSubNoFlow()
 }
 
 // ----------------------------------------------------------------------------
-//! Make jets out of iteratively subtracted towers without flow modulation.
+//! Make jets out of iteratively subtracted towers, as MakeHITowerJets() but with all
+//! nodes renamed by tag, so it can run next to it:
+//!   backgrounds TowerInfoBackground_<tag>Sub1/2, sub seeds <algo>_TowerInfo_HIRecoSeeds<tag>Sub_r02,
+//!   subtracted towers <TAG>_<tower_prefix>_*_SUB1, jets <algo>_Tower_rNN_<tag>Sub1(_calib).
+//! flow: DetermineTowerBackground flow mode (0 = no flow modulation, 3 = sEPD Psi_2 from ep_node).
 //! Reuses the raw seed jets (AntiKt_TowerInfo_HIRecoSeedsRaw_r02) booked in
 //! MakeHITowerJets(), so that must be registered first.
 // ----------------------------------------------------------------------------
-void MakeHITowerJetsNoFlow()
+void MakeHITowerJetsVariant(const std::string &tag, int flow, const std::string &ep_node = "")
 {
   unsigned int verbosity = static_cast<unsigned int>(std::max(Enable::VERBOSITY, Enable::HIJETS_VERBOSITY));
   Fun4AllServer *se = Fun4AllServer::instance();
@@ -550,47 +561,61 @@ void MakeHITowerJetsNoFlow()
     return input;
   };
 
-  const std::string subseed_node = HIJETS::algo_prefix + "_TowerInfo_HIRecoSeedsNoFlowSub_r02";
-  const std::string out_prefix = "NOFLOW_" + HIJETS::tower_prefix;
+  std::string tag_upper = tag;
+  std::transform(tag_upper.begin(), tag_upper.end(), tag_upper.begin(), [](unsigned char c) { return std::toupper(c); });
 
-  DetermineTowerBackground *dtb = new DetermineTowerBackground("DetermineTowerBackground_NoFlowSub1");
-  dtb->SetBackgroundOutputName("TowerInfoBackground_NoFlowSub1");
-  dtb->SetFlow(0);
+  const std::string subseed_node = HIJETS::algo_prefix + "_TowerInfo_HIRecoSeeds" + tag + "Sub_r02";
+  const std::string out_prefix = tag_upper + "_" + HIJETS::tower_prefix;
+  const std::string bkg1 = "TowerInfoBackground_" + tag + "Sub1";
+  const std::string bkg2 = "TowerInfoBackground_" + tag + "Sub2";
+  const bool flow_mod = (flow != 0);
+
+  DetermineTowerBackground *dtb = new DetermineTowerBackground("DetermineTowerBackground_" + tag + "Sub1");
+  dtb->SetBackgroundOutputName(bkg1);
+  dtb->SetFlow(flow);
   dtb->SetSeedType(0);
   dtb->SetSeedJetD(3);
   dtb->Verbosity(verbosity);
   dtb->set_towerNodePrefix(HIJETS::tower_prefix);
+  if (!ep_node.empty())
+  {
+    dtb->set_EventPlaneInfoNodeName(ep_node);
+  }
   se->registerSubsystem(dtb);
 
-  CopyAndSubtractJets *casj = new CopyAndSubtractJets("CopyAndSubtractJets_NoFlow");
-  casj->SetFlowModulation(false);
+  CopyAndSubtractJets *casj = new CopyAndSubtractJets("CopyAndSubtractJets_" + tag);
+  casj->SetFlowModulation(flow_mod);
   casj->Verbosity(verbosity);
   casj->set_towerinfo(true);
   casj->set_towerNodePrefix(HIJETS::tower_prefix);
-  casj->set_background_node("TowerInfoBackground_NoFlowSub1");
+  casj->set_background_node(bkg1);
   casj->set_subseed_node(subseed_node);
   se->registerSubsystem(casj);
 
-  DetermineTowerBackground *dtb2 = new DetermineTowerBackground("DetermineTowerBackground_NoFlowSub2");
-  dtb2->SetBackgroundOutputName("TowerInfoBackground_NoFlowSub2");
+  DetermineTowerBackground *dtb2 = new DetermineTowerBackground("DetermineTowerBackground_" + tag + "Sub2");
+  dtb2->SetBackgroundOutputName(bkg2);
   dtb2->set_jetnode(subseed_node);
-  dtb2->SetFlow(0);
+  dtb2->SetFlow(flow);
   dtb2->SetSeedType(1);
   dtb2->SetSeedJetPt(7);
   dtb2->Verbosity(verbosity);
   dtb2->set_towerNodePrefix(HIJETS::tower_prefix);
+  if (!ep_node.empty())
+  {
+    dtb2->set_EventPlaneInfoNodeName(ep_node);
+  }
   se->registerSubsystem(dtb2);
 
-  SubtractTowers *st = new SubtractTowers("SubtractTowers_NoFlow");
-  st->set_inputTowerBackgroundNode("TowerInfoBackground_NoFlowSub2");
+  SubtractTowers *st = new SubtractTowers("SubtractTowers_" + tag);
+  st->set_inputTowerBackgroundNode(bkg2);
   st->set_towerNodePrefix(HIJETS::tower_prefix);
   st->set_outputNodePrefix(out_prefix);
-  st->SetFlowModulation(false);
+  st->SetFlowModulation(flow_mod);
   st->Verbosity(verbosity);
   st->set_towerinfo(true);
   se->registerSubsystem(st);
 
-  JetReco *towerjetreco = new JetReco("TowerJetReco_NoFlowSub1");
+  JetReco *towerjetreco = new JetReco("TowerJetReco_" + tag + "Sub1");
   for (const auto & src : { Jet::CEMC_TOWERINFO_SUB1, Jet::HCALIN_TOWERINFO_SUB1, Jet::HCALOUT_TOWERINFO_SUB1 })
   {
     towerjetreco->add_input(GetTowerInput(src, out_prefix));
@@ -598,7 +623,7 @@ void MakeHITowerJetsNoFlow()
   for (const float R : HIJETS::jet_radii)
   {
     int r_int = static_cast<int>(std::round(R * 10));
-    towerjetreco->add_algo(HIJETS::GetFJAlgo(R), Form("%s_Tower_r%02d_NoFlowSub1", HIJETS::algo_prefix.c_str(), r_int));
+    towerjetreco->add_algo(HIJETS::GetFJAlgo(R), Form("%s_Tower_r%02d_%sSub1", HIJETS::algo_prefix.c_str(), r_int, tag.c_str()));
   }
   towerjetreco->set_algo_node(HIJETS::jet_node);
   towerjetreco->set_input_node("TOWER");
@@ -610,9 +635,9 @@ void MakeHITowerJetsNoFlow()
     for (const float R : HIJETS::jet_radii)
     {
       int r_int = static_cast<int>(std::round(R * 10));
-      JetCalib* jetCalib = new JetCalib(Form("JetCalib_Tower_r%02d_NoFlowSub1", r_int));
-      jetCalib->set_InputNode(Form("%s_Tower_r%02d_NoFlowSub1", HIJETS::algo_prefix.c_str(), r_int));
-      jetCalib->set_OutputNode(Form("%s_Tower_r%02d_NoFlowSub1_calib", HIJETS::algo_prefix.c_str(), r_int));
+      JetCalib* jetCalib = new JetCalib(Form("JetCalib_Tower_r%02d_%sSub1", r_int, tag.c_str()));
+      jetCalib->set_InputNode(Form("%s_Tower_r%02d_%sSub1", HIJETS::algo_prefix.c_str(), r_int, tag.c_str()));
+      jetCalib->set_OutputNode(Form("%s_Tower_r%02d_%sSub1_calib", HIJETS::algo_prefix.c_str(), r_int, tag.c_str()));
       jetCalib->set_JetRadius(R);
       jetCalib->set_ApplyZvrtxDependentCalib(true);
       jetCalib->set_ApplyEtaDependentCalib(true);
@@ -768,7 +793,12 @@ void HIJetReco()
   // needs the raw seed jets from MakeHITowerJets()
   if (Enable::HIJETS_TOWER && Enable::HIJETS_TOWER_NOFLOW)
   {
-    MakeHITowerJetsNoFlow();
+    MakeHITowerJetsVariant("NoFlow", 0);
+  }
+  // 2nd flow-modulated chain, Psi_2 from HIJETS::eventplane_node_emb; also needs the raw seed jets
+  if (Enable::HIJETS_TOWER && Enable::HIJETS_TOWER_EMB)
+  {
+    MakeHITowerJetsVariant("Emb", HIJETS::do_flow, HIJETS::eventplane_node_emb);
   }
   if (Enable::HIJETS_TOWER_MULTSUB)
   {
