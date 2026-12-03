@@ -49,6 +49,13 @@ class GlobalQA : public SubsysReco
   bool get_do_hist() const { return m_do_hist; }
   bool get_do_tree() const { return m_do_tree; }
 
+  // input nodes: event plane map (EventPlaneReco) and calibrated sEPD towers
+  void set_ep_node(const std::string &name) { m_ep_node = name; }
+  void set_sepd_node(const std::string &name) { m_sepd_node = name; }
+  // appended to every tree branch and histogram name, e.g. "_emb" -> psi2_NS_emb, so a second
+  // instance (other event plane / sEPD node) can share the tree and the histogram manager
+  void set_name_suffix(const std::string &suffix) { m_suffix = suffix; }
+
   void set_sepd_threshold(double threshold) { m_sepd_channel_threshold = threshold; }
   void set_skipRing0(bool b = true) { m_skipRing0 = b; }
 
@@ -80,6 +87,9 @@ class GlobalQA : public SubsysReco
   EPStatus get_ep_status(const Eventplaneinfo *epd_S, const Eventplaneinfo *epd_N, const Eventplaneinfo *epd_NS) const;
 
   bool has_valid_cent() const;
+
+  // branch / histogram name with m_suffix appended
+  std::string name(const std::string &base) const { return base + m_suffix; }
 
   // Event plane detectors (South, North, North+South) and Q vector calibration stages
   static constexpr unsigned int kNEPDet{3};
@@ -238,6 +248,10 @@ class GlobalQA : public SubsysReco
   EventData m_data;
 
   double m_sepd_channel_threshold{0.5};
+
+  std::string m_ep_node{"EventplaneinfoMap"};
+  std::string m_sepd_node{"TOWERINFO_CALIB_SEPD"};
+  std::string m_suffix;
 
   bool m_skipRing0{true};
 

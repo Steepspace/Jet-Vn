@@ -54,30 +54,30 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
       {
         // sEPD - Event Plane: Psi_2 used by the UE subtraction, Q vectors per arm (n = 2, 3 per entry)
         // and calibration status
-        tree->Branch("psi2_NS", &m_data.psi2_NS);
+        tree->Branch(name("psi2_NS").c_str(), &m_data.psi2_NS);
         for (unsigned int arm = 0; arm < kNArm; ++arm)
         {
           const std::string arm_name = kArmNames[arm];
-          tree->Branch(("qx_raw_" + arm_name).c_str(), &m_data.qx_raw[arm]);
-          tree->Branch(("qy_raw_" + arm_name).c_str(), &m_data.qy_raw[arm]);
-          tree->Branch(("qx_" + arm_name).c_str(), &m_data.qx[arm]);
-          tree->Branch(("qy_" + arm_name).c_str(), &m_data.qy[arm]);
+          tree->Branch(name("qx_raw_" + arm_name).c_str(), &m_data.qx_raw[arm]);
+          tree->Branch(name("qy_raw_" + arm_name).c_str(), &m_data.qy_raw[arm]);
+          tree->Branch(name("qx_" + arm_name).c_str(), &m_data.qx[arm]);
+          tree->Branch(name("qy_" + arm_name).c_str(), &m_data.qy[arm]);
         }
-        tree->Branch("ep_status", &m_data.ep_status);
+        tree->Branch(name("ep_status").c_str(), &m_data.ep_status);
       }
 
       if (m_do_sepd)
       {
         // sEPD - QA
-        tree->Branch("sepd_charge_south", &m_data.sepd_charge_south);
-        tree->Branch("sepd_charge_north", &m_data.sepd_charge_north);
+        tree->Branch(name("sepd_charge_south").c_str(), &m_data.sepd_charge_south);
+        tree->Branch(name("sepd_charge_north").c_str(), &m_data.sepd_charge_north);
       }
 
       if (m_do_mbd)
       {
         // MBD - QA
-        tree->Branch("mbd_charge_south", &m_data.mbd_charge_south);
-        tree->Branch("mbd_charge_north", &m_data.mbd_charge_north);
+        tree->Branch(name("mbd_charge_south").c_str(), &m_data.mbd_charge_south);
+        tree->Branch(name("mbd_charge_north").c_str(), &m_data.mbd_charge_north);
       }
     }
   }
@@ -88,47 +88,47 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
 
     if (m_do_sepd)
     {
-      m_hists.hSEPD_Charge_Total = new TH1F("hSEPD_Charge_Total", "sEPD Total Charge; Total Charge [MIP]; Counts",
+      m_hists.hSEPD_Charge_Total = new TH1F(name("hSEPD_Charge_Total").c_str(), "sEPD Total Charge; Total Charge [MIP]; Counts",
                                             m_hist_config.bins_sepd_charge, m_hist_config.sepd_charge_total_low, m_hist_config.sepd_charge_total_high);
       se->registerHisto(m_hists.hSEPD_Charge_Total);
 
-      m_hists.hSEPD_Hits_Total = new TH1F("hSEPD_Hits_Total", "sEPD Total Hit Multiplicity; Total Hits; Counts",
+      m_hists.hSEPD_Hits_Total = new TH1F(name("hSEPD_Hits_Total").c_str(), "sEPD Total Hit Multiplicity; Total Hits; Counts",
                                           m_hist_config.bins_sepd_hits_total, m_hist_config.sepd_hits_total_low, m_hist_config.sepd_hits_total_high);
       se->registerHisto(m_hists.hSEPD_Hits_Total);
 
-      m_hists.h2SEPD_Charge_South_North = new TH2F("h2SEPD_Charge_South_North", "sEPD Charge Correlation; South Charge [MIP]; North Charge [MIP]",
+      m_hists.h2SEPD_Charge_South_North = new TH2F(name("h2SEPD_Charge_South_North").c_str(), "sEPD Charge Correlation; South Charge [MIP]; North Charge [MIP]",
                                                    m_hist_config.bins_sepd_charge, m_hist_config.sepd_charge_arm_low, m_hist_config.sepd_charge_arm_high,
                                                    m_hist_config.bins_sepd_charge, m_hist_config.sepd_charge_arm_low, m_hist_config.sepd_charge_arm_high);
       se->registerHisto(m_hists.h2SEPD_Charge_South_North);
 
-      m_hists.h2SEPD_Hits_South_North = new TH2F("h2SEPD_Hits_South_North", "sEPD Hit Multiplicity Correlation; South Hits; North Hits",
+      m_hists.h2SEPD_Hits_South_North = new TH2F(name("h2SEPD_Hits_South_North").c_str(), "sEPD Hit Multiplicity Correlation; South Hits; North Hits",
                                                  m_hist_config.bins_sepd_hits_arm, m_hist_config.sepd_hits_arm_low, m_hist_config.sepd_hits_arm_high,
                                                  m_hist_config.bins_sepd_hits_arm, m_hist_config.sepd_hits_arm_low, m_hist_config.sepd_hits_arm_high);
       se->registerHisto(m_hists.h2SEPD_Hits_South_North);
 
-      m_hists.h2SEPD_Channel_Charge = new TH2F("h2SEPD_Channel_Charge", "sEPD Channel vs Charge; Channel Index; Charge [MIP]",
+      m_hists.h2SEPD_Channel_Charge = new TH2F(name("h2SEPD_Channel_Charge").c_str(), "sEPD Channel vs Charge; Channel Index; Charge [MIP]",
                                                m_hist_config.bins_sepd_channels, m_hist_config.sepd_channel_low, m_hist_config.sepd_channel_high,
                                                m_hist_config.bins_sepd_channel_charge, m_hist_config.sepd_channel_charge_low, m_hist_config.sepd_channel_charge_high);
       se->registerHisto(m_hists.h2SEPD_Channel_Charge);
 
-      m_hists.pSEPD_Channel_Charge = new TProfile("pSEPD_Channel_Charge", "sEPD Mean Charge per Channel; Channel Index; #LTCharge#GT [MIP]",
+      m_hists.pSEPD_Channel_Charge = new TProfile(name("pSEPD_Channel_Charge").c_str(), "sEPD Mean Charge per Channel; Channel Index; #LTCharge#GT [MIP]",
                                                  m_hist_config.bins_sepd_channels, m_hist_config.sepd_channel_low, m_hist_config.sepd_channel_high);
       se->registerHisto(m_hists.pSEPD_Channel_Charge);
 
-      m_hists.hSEPD_Channel_NonFinite = new TH1F("hSEPD_Channel_NonFinite", "sEPD Non-finite Channel Charge (skipped); Channel Index; Counts",
+      m_hists.hSEPD_Channel_NonFinite = new TH1F(name("hSEPD_Channel_NonFinite").c_str(), "sEPD Non-finite Channel Charge (skipped); Channel Index; Counts",
                                                  m_hist_config.bins_sepd_channels, m_hist_config.sepd_channel_low, m_hist_config.sepd_channel_high);
       se->registerHisto(m_hists.hSEPD_Channel_NonFinite);
 
-      m_hists.pSEPD_Ring_Charge_South = new TProfile("pSEPD_Ring_Charge_South", "sEPD South Mean Charge per Ring; Radial Bin; #LTCharge#GT [MIP]",
+      m_hists.pSEPD_Ring_Charge_South = new TProfile(name("pSEPD_Ring_Charge_South").c_str(), "sEPD South Mean Charge per Ring; Radial Bin; #LTCharge#GT [MIP]",
                                                      m_hist_config.bins_sepd_rings, m_hist_config.sepd_ring_low, m_hist_config.sepd_ring_high);
       se->registerHisto(m_hists.pSEPD_Ring_Charge_South);
 
-      m_hists.pSEPD_Ring_Charge_North = new TProfile("pSEPD_Ring_Charge_North", "sEPD North Mean Charge per Ring; Radial Bin; #LTCharge#GT [MIP]",
+      m_hists.pSEPD_Ring_Charge_North = new TProfile(name("pSEPD_Ring_Charge_North").c_str(), "sEPD North Mean Charge per Ring; Radial Bin; #LTCharge#GT [MIP]",
                                                      m_hist_config.bins_sepd_rings, m_hist_config.sepd_ring_low, m_hist_config.sepd_ring_high);
       se->registerHisto(m_hists.pSEPD_Ring_Charge_North);
 
       // (ring, phi) maps per arm: dead/hot channel check
-      m_hists.hSEPD_NEvents = new TH1F("hSEPD_NEvents", "sEPD Events Processed (occupancy normalization); ; Events", 1, 0, 1);
+      m_hists.hSEPD_NEvents = new TH1F(name("hSEPD_NEvents").c_str(), "sEPD Events Processed (occupancy normalization); ; Events", 1, 0, 1);
       se->registerHisto(m_hists.hSEPD_NEvents);
 
       const std::array<std::string, kNArm> arm_names = {"South", "North"};
@@ -136,20 +136,20 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
       {
         const std::string &arm_name = arm_names[arm];
 
-        m_hists.h2SEPD_RingPhi_Hits[arm] = new TH2F(std::format("h2SEPD_RingPhi_Hits_{}", arm_name).c_str(),
+        m_hists.h2SEPD_RingPhi_Hits[arm] = new TH2F(name(std::format("h2SEPD_RingPhi_Hits_{}", arm_name)).c_str(),
                                                     std::format("sEPD {} Hits (charge #geq threshold); Ring; #phi Bin; Hits", arm_name).c_str(),
                                                     m_hist_config.bins_sepd_rings, m_hist_config.sepd_ring_low, m_hist_config.sepd_ring_high,
                                                     m_hist_config.bins_sepd_phi, m_hist_config.sepd_phi_low, m_hist_config.sepd_phi_high);
         se->registerHisto(m_hists.h2SEPD_RingPhi_Hits[arm]);
 
-        m_hists.pSEPD_RingPhi_Charge[arm] = new TProfile2D(std::format("pSEPD_RingPhi_Charge_{}", arm_name).c_str(),
+        m_hists.pSEPD_RingPhi_Charge[arm] = new TProfile2D(name(std::format("pSEPD_RingPhi_Charge_{}", arm_name)).c_str(),
                                                            std::format("sEPD {} Mean Hit Charge; Ring; #phi Bin; #LTCharge#GT [MIP]", arm_name).c_str(),
                                                            m_hist_config.bins_sepd_rings, m_hist_config.sepd_ring_low, m_hist_config.sepd_ring_high,
                                                            m_hist_config.bins_sepd_phi, m_hist_config.sepd_phi_low, m_hist_config.sepd_phi_high);
         se->registerHisto(m_hists.pSEPD_RingPhi_Charge[arm]);
       }
 
-      m_hists.h2SEPD_Charge_Centrality = new TH2F("h2SEPD_Charge_Centrality", "sEPD Total Charge vs Centrality; Centrality [%]; sEPD Total Charge [MIP]",
+      m_hists.h2SEPD_Charge_Centrality = new TH2F(name("h2SEPD_Charge_Centrality").c_str(), "sEPD Total Charge vs Centrality; Centrality [%]; sEPD Total Charge [MIP]",
                                                   m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high,
                                                   m_hist_config.bins_sepd_charge, m_hist_config.sepd_charge_total_low, m_hist_config.sepd_charge_total_high);
       se->registerHisto(m_hists.h2SEPD_Charge_Centrality);
@@ -157,11 +157,11 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
 
     if (m_do_mbd)
     {
-      m_hists.hMBD_Charge_Total = new TH1F("hMBD_Charge_Total", "MBD Total Charge; Total Charge; Counts",
+      m_hists.hMBD_Charge_Total = new TH1F(name("hMBD_Charge_Total").c_str(), "MBD Total Charge; Total Charge; Counts",
                                            m_hist_config.bins_mbd_charge, m_hist_config.mbd_charge_total_low, m_hist_config.mbd_charge_total_high);
       se->registerHisto(m_hists.hMBD_Charge_Total);
 
-      m_hists.h2MBD_Charge_South_North = new TH2F("h2MBD_Charge_South_North", "MBD Charge Correlation; South Charge; North Charge",
+      m_hists.h2MBD_Charge_South_North = new TH2F(name("h2MBD_Charge_South_North").c_str(), "MBD Charge Correlation; South Charge; North Charge",
                                                   m_hist_config.bins_mbd_charge, m_hist_config.mbd_charge_arm_low, m_hist_config.mbd_charge_arm_high,
                                                   m_hist_config.bins_mbd_charge, m_hist_config.mbd_charge_arm_low, m_hist_config.mbd_charge_arm_high);
       se->registerHisto(m_hists.h2MBD_Charge_South_North);
@@ -169,7 +169,7 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
 
     if (m_do_sepd && m_do_mbd)
     {
-      m_hists.h2SEPD_MBD_Total_Charge = new TH2F("h2SEPD_MBD_Total_Charge", "sEPD vs MBD Total Charge; MBD Total Charge; sEPD Total Charge [MIP]",
+      m_hists.h2SEPD_MBD_Total_Charge = new TH2F(name("h2SEPD_MBD_Total_Charge").c_str(), "sEPD vs MBD Total Charge; MBD Total Charge; sEPD Total Charge [MIP]",
                                                  m_hist_config.bins_mbd_charge, m_hist_config.mbd_charge_total_low, m_hist_config.mbd_charge_total_high,
                                                  m_hist_config.bins_sepd_charge, m_hist_config.sepd_charge_total_low, m_hist_config.sepd_charge_total_high);
       se->registerHisto(m_hists.h2SEPD_MBD_Total_Charge);
@@ -178,70 +178,70 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
     if (m_do_ep)
     {
       // 2D South vs North correlations (projections give South/North 1D angles)
-      m_hists.h2Psi2_raw_SN = new TH2F("h2Psi2_raw_SN", "sEPD Raw 2#Psi_{2} South vs North; 2#Psi_{2}^{raw} South [rad]; 2#Psi_{2}^{raw} North [rad]",
+      m_hists.h2Psi2_raw_SN = new TH2F(name("h2Psi2_raw_SN").c_str(), "sEPD Raw 2#Psi_{2} South vs North; 2#Psi_{2}^{raw} South [rad]; 2#Psi_{2}^{raw} North [rad]",
                                        m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                        m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high);
       se->registerHisto(m_hists.h2Psi2_raw_SN);
 
-      m_hists.h2Psi2_SN = new TH2F("h2Psi2_SN", "sEPD Calibrated 2#Psi_{2} South vs North; 2#Psi_{2} South [rad]; 2#Psi_{2} North [rad]",
+      m_hists.h2Psi2_SN = new TH2F(name("h2Psi2_SN").c_str(), "sEPD Calibrated 2#Psi_{2} South vs North; 2#Psi_{2} South [rad]; 2#Psi_{2} North [rad]",
                                    m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                    m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high);
       se->registerHisto(m_hists.h2Psi2_SN);
 
       // Delta Psi2 and resolution
-      m_hists.hDeltaPsi2_SN = new TH1F("hDeltaPsi2_SN", "sEPD Calibrated #Delta(2#Psi_{2}) South - North; 2#Psi_{2}^{S} - 2#Psi_{2}^{N} [rad]; Counts",
+      m_hists.hDeltaPsi2_SN = new TH1F(name("hDeltaPsi2_SN").c_str(), "sEPD Calibrated #Delta(2#Psi_{2}) South - North; 2#Psi_{2}^{S} - 2#Psi_{2}^{N} [rad]; Counts",
                                        m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high);
       se->registerHisto(m_hists.hDeltaPsi2_SN);
 
-      m_hists.hCos2DeltaPsi2 = new TH1F("hCos2DeltaPsi2", "sEPD cos(2(#Psi_{2}^{S} - #Psi_{2}^{N})); cos(2#Delta#Psi_{2}); Counts",
+      m_hists.hCos2DeltaPsi2 = new TH1F(name("hCos2DeltaPsi2").c_str(), "sEPD cos(2(#Psi_{2}^{S} - #Psi_{2}^{N})); cos(2#Delta#Psi_{2}); Counts",
                                         100, -1.0, 1.0);
       se->registerHisto(m_hists.hCos2DeltaPsi2);
 
       // Event Plane vs Centrality (matching Jet-Anav3.C / plot_jet_bkgsub_qa.py)
-      m_hists.h2Psi2_S_raw = new TH2F("h2Psi2_S_raw", "sEPD Raw 2#Psi_{2} South vs Centrality; 2#Psi_{2}^{raw} [rad]; Centrality [%]",
+      m_hists.h2Psi2_S_raw = new TH2F(name("h2Psi2_S_raw").c_str(), "sEPD Raw 2#Psi_{2} South vs Centrality; 2#Psi_{2}^{raw} [rad]; Centrality [%]",
                                       m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                       m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.h2Psi2_S_raw);
 
-      m_hists.h2Psi2_N_raw = new TH2F("h2Psi2_N_raw", "sEPD Raw 2#Psi_{2} North vs Centrality; 2#Psi_{2}^{raw} [rad]; Centrality [%]",
+      m_hists.h2Psi2_N_raw = new TH2F(name("h2Psi2_N_raw").c_str(), "sEPD Raw 2#Psi_{2} North vs Centrality; 2#Psi_{2}^{raw} [rad]; Centrality [%]",
                                       m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                       m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.h2Psi2_N_raw);
 
-      m_hists.h2Psi2_NS_raw = new TH2F("h2Psi2_NS_raw", "sEPD Raw 2#Psi_{2} Combined vs Centrality; 2#Psi_{2}^{raw} [rad]; Centrality [%]",
+      m_hists.h2Psi2_NS_raw = new TH2F(name("h2Psi2_NS_raw").c_str(), "sEPD Raw 2#Psi_{2} Combined vs Centrality; 2#Psi_{2}^{raw} [rad]; Centrality [%]",
                                        m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                        m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.h2Psi2_NS_raw);
 
-      m_hists.h2Psi2_S = new TH2F("h2Psi2_S", "sEPD Calibrated 2#Psi_{2} South vs Centrality; 2#Psi_{2} [rad]; Centrality [%]",
+      m_hists.h2Psi2_S = new TH2F(name("h2Psi2_S").c_str(), "sEPD Calibrated 2#Psi_{2} South vs Centrality; 2#Psi_{2} [rad]; Centrality [%]",
                                   m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                   m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.h2Psi2_S);
 
-      m_hists.h2Psi2_N = new TH2F("h2Psi2_N", "sEPD Calibrated 2#Psi_{2} North vs Centrality; 2#Psi_{2} [rad]; Centrality [%]",
+      m_hists.h2Psi2_N = new TH2F(name("h2Psi2_N").c_str(), "sEPD Calibrated 2#Psi_{2} North vs Centrality; 2#Psi_{2} [rad]; Centrality [%]",
                                   m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                   m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.h2Psi2_N);
 
-      m_hists.h2Psi2_NS = new TH2F("h2Psi2_NS", "sEPD Calibrated 2#Psi_{2} Combined vs Centrality; 2#Psi_{2} [rad]; Centrality [%]",
+      m_hists.h2Psi2_NS = new TH2F(name("h2Psi2_NS").c_str(), "sEPD Calibrated 2#Psi_{2} Combined vs Centrality; 2#Psi_{2} [rad]; Centrality [%]",
                                    m_hist_config.bins_psi, m_hist_config.psi_low, m_hist_config.psi_high,
                                    m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.h2Psi2_NS);
 
-      m_hists.pCos2DeltaPsi2_Cent = new TProfile("pCos2DeltaPsi2_Cent", "sEPD Sub-event Resolution vs Centrality; Centrality [%]; #LTcos(2#Delta#Psi_{2})#GT",
+      m_hists.pCos2DeltaPsi2_Cent = new TProfile(name("pCos2DeltaPsi2_Cent").c_str(), "sEPD Sub-event Resolution vs Centrality; Centrality [%]; #LTcos(2#Delta#Psi_{2})#GT",
                                                 m_hist_config.bins_cent_profile, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.pCos2DeltaPsi2_Cent);
 
-      m_hists.pSin2DeltaPsi2_Cent = new TProfile("pSin2DeltaPsi2_Cent", "sEPD #LTsin(2#Delta#Psi_{2})#GT vs Centrality (expect 0); Centrality [%]; #LTsin(2(#Psi_{2}^{S} - #Psi_{2}^{N}))#GT",
+      m_hists.pSin2DeltaPsi2_Cent = new TProfile(name("pSin2DeltaPsi2_Cent").c_str(), "sEPD #LTsin(2#Delta#Psi_{2})#GT vs Centrality (expect 0); Centrality [%]; #LTsin(2(#Psi_{2}^{S} - #Psi_{2}^{N}))#GT",
                                                  m_hist_config.bins_cent_profile, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.pSin2DeltaPsi2_Cent);
 
-      m_hists.pCos3DeltaPsi3_Cent = new TProfile("pCos3DeltaPsi3_Cent", "sEPD n = 3 Sub-event Resolution vs Centrality; Centrality [%]; #LTcos(3(#Psi_{3}^{S} - #Psi_{3}^{N}))#GT",
+      m_hists.pCos3DeltaPsi3_Cent = new TProfile(name("pCos3DeltaPsi3_Cent").c_str(), "sEPD n = 3 Sub-event Resolution vs Centrality; Centrality [%]; #LTcos(3(#Psi_{3}^{S} - #Psi_{3}^{N}))#GT",
                                                  m_hist_config.bins_cent_profile, m_hist_config.cent_low, m_hist_config.cent_high);
       se->registerHisto(m_hists.pCos3DeltaPsi3_Cent);
 
       // calibration status: the Psi_2 histograms above (except the raw ones) hold calibrated events only
-      m_hists.hEP_Status = new TH1F("hEP_Status", "sEPD Event Plane Calibration Status; ; Events", EP_NSTATUS, -0.5, static_cast<double>(EP_NSTATUS) - 0.5);
+      m_hists.hEP_Status = new TH1F(name("hEP_Status").c_str(), "sEPD Event Plane Calibration Status; ; Events", EP_NSTATUS, -0.5, static_cast<double>(EP_NSTATUS) - 0.5);
       m_hists.hEP_Status->GetXaxis()->SetBinLabel(EP_CALIBRATED + 1, "Calibrated");
       m_hists.hEP_Status->GetXaxis()->SetBinLabel(EP_ZERO_CHARGE + 1, "Zero Charge");
       m_hists.hEP_Status->GetXaxis()->SetBinLabel(EP_CENT_OUT_RANGE + 1, std::format("Cent #notin [0, {:.0f})", m_ep_calib_cent_max).c_str());
@@ -263,7 +263,7 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
           for (unsigned int mom = 0; mom < kNQMoment; ++mom)
           {
             auto *&prof = m_hists.pQ2_Moment[stage][det][mom];
-            prof = new TProfile(std::format("pQ2_{}_{}_{}", moment_names[mom], stage_names[stage], det_names[det]).c_str(),
+            prof = new TProfile(name(std::format("pQ2_{}_{}_{}", moment_names[mom], stage_names[stage], det_names[det])).c_str(),
                                 std::format("sEPD {} {} n = 2; Centrality [%]; #LT{}#GT", det_names[det], stage_titles[stage], moment_titles[mom]).c_str(),
                                 m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
             se->registerHisto(prof);
@@ -276,12 +276,12 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
       {
         for (unsigned int k = 1; k <= kNFlatTerms; ++k)
         {
-          m_hists.pFlat_Cos[det][k - 1] = new TProfile(std::format("pFlat_Cos{}Psi2_{}", 2 * k, det_names[det]).c_str(),
+          m_hists.pFlat_Cos[det][k - 1] = new TProfile(name(std::format("pFlat_Cos{}Psi2_{}", 2 * k, det_names[det])).c_str(),
                                                        std::format("sEPD {} Calibrated Flatness (expect 0); Centrality [%]; #LTcos({}#Psi_{{2}})#GT", det_names[det], 2 * k).c_str(),
                                                        m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
           se->registerHisto(m_hists.pFlat_Cos[det][k - 1]);
 
-          m_hists.pFlat_Sin[det][k - 1] = new TProfile(std::format("pFlat_Sin{}Psi2_{}", 2 * k, det_names[det]).c_str(),
+          m_hists.pFlat_Sin[det][k - 1] = new TProfile(name(std::format("pFlat_Sin{}Psi2_{}", 2 * k, det_names[det])).c_str(),
                                                        std::format("sEPD {} Calibrated Flatness (expect 0); Centrality [%]; #LTsin({}#Psi_{{2}})#GT", det_names[det], 2 * k).c_str(),
                                                        m_hist_config.bins_cent, m_hist_config.cent_low, m_hist_config.cent_high);
           se->registerHisto(m_hists.pFlat_Sin[det][k - 1]);
@@ -354,10 +354,10 @@ int GlobalQA::process_event_plane(PHCompositeNode *topNode)
   int event_id = eventInfo ? eventInfo->get_EvtSequence() : -1;
 
   // get event plane map
-  EventplaneinfoMap *epmap = findNode::getClass<EventplaneinfoMap>(topNode, "EventplaneinfoMap");
+  EventplaneinfoMap *epmap = findNode::getClass<EventplaneinfoMap>(topNode, m_ep_node);
   if (!epmap || epmap->empty())
   {
-    std::cout << "Aborting Run: Event Plane Map null or empty" << std::endl;
+    std::cout << "Aborting Run: Event Plane Map " << m_ep_node << " null or empty" << std::endl;
     return Fun4AllReturnCodes::ABORTRUN;
   }
 
@@ -518,10 +518,10 @@ int GlobalQA::process_sepd(PHCompositeNode *topNode)
   EventHeader *eventInfo = findNode::getClass<EventHeader>(topNode, "EventHeader");
   int event_id = eventInfo ? eventInfo->get_EvtSequence() : -1;
 
-  TowerInfoContainer *towerinfosEPD = findNode::getClass<TowerInfoContainer>(topNode, "TOWERINFO_CALIB_SEPD");
+  TowerInfoContainer *towerinfosEPD = findNode::getClass<TowerInfoContainer>(topNode, m_sepd_node);
   if (!towerinfosEPD)
   {
-    std::cout << "Aborting Run: TOWERINFO_CALIB_SEPD node missing (is EpdReco registered?)" << std::endl;
+    std::cout << "Aborting Run: " << m_sepd_node << " node missing (is EpdReco registered?)" << std::endl;
     return Fun4AllReturnCodes::ABORTRUN;
   }
 
