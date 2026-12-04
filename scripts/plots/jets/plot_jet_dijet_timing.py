@@ -63,6 +63,11 @@ This script makes:
    templates (tasks/jet-ohcal-frac-templates.md): fake jets = minimum-bias HIJING reco jets (Jet-JES mode 3, --mb-file,
    0-60%), real jets = PYTHIA8 p+p reco jets matched to truth (Jet-JES p+p, --pp-list, Jet12-40 with the wiki weights from
    --pp-gen-list); C5_<jetx|leadx>_3sigma_<r>.csv with N, the effective template entries and <x> of the four shapes.
+   timing/cut/C6_jetx_3sigma_<r>_panels[_logy], C6_leadx_3sigma_<r>_panels[_logy]: the counts of the C5 data inside the
+   window fitted per raw pT class as N_fake * fake + N_real * real (the C5 templates as unit-area shapes; chi2 with the
+   data and template errors, f = N_fake / (N_fake + N_real) in [0, 1]; only classes where both templates have
+   >= C6_MIN_NEFF effective jets), with data / fit below; C6_<jetx|leadx>_3sigma_<r>.csv with f, its errors, the fitted
+   N, N_fake and N_real, chi2, ndf, the unbounded best f and f for x bins of 0.05 ... 0.25 (f_xbin_<w>).
    timing/run_groups/: the two run groups of X2_runs2 (before and from --run-split on), late - early in the lower panels:
    R1_time_vs_x_<r>_<dijet|incl>_runs2: the T1 profile (uncorrected, with the dijet T1 quartic) and the corrected
    profile per group;
@@ -88,6 +93,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
+from matplotlib.patches import Patch
 from matplotlib.ticker import LogLocator, NullFormatter
 import mplhep as hep
 from scipy.optimize import curve_fit
@@ -1575,6 +1581,16 @@ def template_class(t, lo, hi):
     return v[:, sel].sum(axis=1), var[:, sel].sum(axis=1)
 
 
+def class_templates(tpl, lo, hi, data):
+    """The fake / real templates of the raw pT class [lo, hi): {name: (counts, variances)} (x + 2, with flow), their
+    effective entries over the x axis (0 if empty) and the x bins merged: C4_REBIN, or C4_REBIN_SPARSE when any of the
+    data counts (list, x + 2) or nonzero templates has fewer than C4_SPARSE_N (effective) jets."""
+    t = {name: template_class(tpl[name], lo, hi) for name in ("fake", "real")}
+    neff = {name: (n[1:-1].sum() ** 2 / v[1:-1].sum() if v[1:-1].sum() > 0 else 0.0) for name, (n, v) in t.items()}
+    n_min = min([n[1:-1].sum() for n in data] + [x for x in neff.values() if x > 0])
+    return t, neff, C4_REBIN if n_min >= C4_SPARSE_N else C4_REBIN_SPARSE
+
+
 def shape(n, nv, kb):
     """Unit-area shape over the x axis (flow left out) of counts n with variances nv, kb bins merged: per-bin fractions
     and their variances (the normalization taken as exact). None if empty."""
@@ -1604,11 +1620,8 @@ def plot_cut_x_templates(inputs, templates, pp_samples, r_tag, fit, runs, lumi, 
             ax.axis("off")
             continue
         lo, hi, n_in, n_out = rows[k]
-        Fn, Fv = template_class(tpl["fake"], lo, hi)
-        Rn, Rv = template_class(tpl["real"], lo, hi)
-        neff = {name: (n[1:-1].sum() ** 2 / v[1:-1].sum() if v[1:-1].sum() > 0 else 0.0) for name, n, v in (("fake", Fn, Fv), ("real", Rn, Rv))}
-        n_min = min([n_in[1:-1].sum(), n_out[1:-1].sum()] + [x for x in neff.values() if x > 0])
-        kb = C4_REBIN if n_min >= C4_SPARSE_N else C4_REBIN_SPARSE
+        t, neff, kb = class_templates(tpl, lo, hi, [n_in, n_out])
+        (Fn, Fv), (Rn, Rv) = t["fake"], t["real"]
         xr = xe[::kb]
         xc = 0.5 * (xr[1:] + xr[:-1])
         w = np.diff(xr)
@@ -1669,6 +1682,178 @@ def plot_cut_x_templates(inputs, templates, pp_samples, r_tag, fit, runs, lumi, 
     if not logy:
         print(f"  C5 {r_tag} {sample}: <x> in / out / fake / real: " + ", ".join(
             f"{r['pt_lo']}-{r['pt_hi']} GeV {r['mean_x_in']} / {r['mean_x_out']} / {r['mean_x_fake'] or '-'} / {r['mean_x_real'] or '-'}"
+            for r in csv_rows))
+    return csv_rows
+
+
+# C6: two-template fit of the data inside the window (tasks/jet-ohcal-frac-templates.md, Step 4): per raw pT class the
+# inside x counts as N_fake * fake + N_real * real, with the C5 templates as unit-area shapes
+# ---------------------------------------------------------------------------------------------------------------------
+
+C6_STEMS = {"all": "C6_jetx", "lead": "C6_leadx"}
+C6_MIN_NEFF = 50                                           # a class is fitted only if both templates have this many (effective)
+                                                           # jets (50: R = 0.2 20-30 GeV has 53 MB HIJING jets)
+C6_F_GRID = np.linspace(0, 1, 2001)                        # the f scan (bounded)
+C6_F_FREE = np.linspace(-2, 3, 5001)                       # the unbounded scan (CSV only: how far the best f is from [0, 1])
+C6_NCOL = 3                                                # panels per row
+C6_SCAN_REBINS = (2, 3, 4, 5, 6, 10)                       # x bins merged (0.05 ... 0.25) for the bin-width scan in the CSV
+C6_N_ITER = 30                                             # iterations of the normalization at fixed f
+C_FIT = "black"
+
+
+def fit_two_templates(d, F, vF, R, vR):
+    """chi2 fit of the data counts d (variance d) as N * (f * F + (1 - f) * R), F and R unit-area templates with
+    variances vF, vR, i.e. N_fake * F + N_real * R with N_fake = f N, N_real = (1 - f) N. f is scanned on C6_F_GRID; at
+    each f the normalization N is fitted by iterating the weighted least-squares solution with the bin variances
+    d + N^2 (f^2 vF + (1 - f)^2 vR) (bins where that is 0 are left out). ndf = bins - 2 (f, N). The f error is the
+    Delta chi2 = 1 range of the profiled scan (one-sided at a bound). Returns f, its lower and upper errors, N, chi2,
+    ndf, and the unbounded scan's f and chi2."""
+    def scan(fs):
+        fs = fs[:, None]
+        S = fs * F + (1 - fs) * R
+        vS = fs ** 2 * vF + (1 - fs) ** 2 * vR
+        N = np.full((len(fs), 1), d.sum())
+        with np.errstate(invalid="ignore", divide="ignore"):
+            for _ in range(C6_N_ITER):
+                v = d + N ** 2 * vS
+                iv = np.where(v > 0, 1 / v, 0)
+                N = ((d * S * iv).sum(axis=1) / (S * S * iv).sum(axis=1))[:, None]
+            v = d + N ** 2 * vS
+            c = np.where(v > 0, (d - N * S) ** 2 / v, 0).sum(axis=1)
+        return c, N[:, 0]
+
+    used = (d + vF + vR) > 0
+    c, N = scan(C6_F_GRID)
+    i = int(np.argmin(c))
+    f = C6_F_GRID[i]
+    band = C6_F_GRID[c <= c[i] + 1]
+    cf, _ = scan(C6_F_FREE)
+    j = int(np.argmin(cf))
+    return {"f": f, "err_lo": f - band.min(), "err_hi": band.max() - f, "n": N[i], "chi2": c[i],
+            "ndf": int(used.sum()) - 2, "f_free": C6_F_FREE[j], "chi2_free": cf[j]}
+
+
+def plot_cut_x_fit(inputs, templates, pp_samples, r_tag, fit, runs, lumi, out_dir, nsig=3, sample="all", logy=False,
+                   save_pdf=False):
+    """C6: the counts of the data inside the window (0-60%) fitted per raw pT class as N_fake * fake + N_real * real
+    (fit_two_templates; unit-area C5 templates, f = N_fake / (N_fake + N_real) in [0, 1]) when both templates have at
+    least C6_MIN_NEFF effective jets. One panel per fitted class, C6_NCOL per row, the selection text and legend in the
+    slots after the last. Top: the inside data (jets per bin, points), N_fake * fake and N_real * real stacked, their sum
+    (line); bottom: data / fit, errors from the data and the templates. Binning as C5 without the outside jets (in the
+    sparse classes f moves by up to about 0.3 with the bin width: tasks/jet-ohcal-frac-templates.md). The f error shown
+    is the Delta chi2 = 1 one, scaled by sqrt(chi2 / ndf) when that is above 1. Returns the CSV rows of every class,
+    fitted or not (logy False)."""
+    got = cut_x_classes(inputs, r_tag, fit, nsig, sample)
+    tpl = templates.get((r_tag, sample)) if templates else None
+    if got is None or tpl is None:
+        return []
+    rows, _, xe = got
+    classes, csv_rows = [], []
+    for lo, hi, n_in, _ in rows:
+        t, neff, kb = class_templates(tpl, lo, hi, [n_in])
+        xr = xe[::kb]
+        d = rebin(n_in[1:-1], kb)
+        F, R = shape(*t["fake"], kb), shape(*t["real"], kb)
+        ok_fit = d.sum() > 0 and F is not None and R is not None and min(neff.values()) >= C6_MIN_NEFF
+        res = fit_two_templates(d, F[0], F[1], R[0], R[1]) if ok_fit else None
+        if res is not None:
+            classes.append((lo, hi, xr, d, F, R, neff, res))
+        row = {"radius": r_tag, "sample": sample, "pt_lo": lo, "pt_hi": hi, "x_bin": f"{xr[1] - xr[0]:g}",
+               "n_in": f"{d.sum():.0f}", "neff_fake": f"{neff['fake']:.0f}", "neff_real": f"{neff['real']:.0f}",
+               "fitted": int(res is not None)}
+        for key in ("f", "err_lo", "err_hi", "chi2", "ndf", "f_free", "chi2_free"):
+            row[key] = "" if res is None else (f"{res[key]:.4f}" if key != "ndf" else str(res[key]))
+        row["n_fit"] = "" if res is None else f"{res['n']:.0f}"
+        row["n_fake"] = "" if res is None else f"{res['f'] * res['n']:.0f}"
+        row["n_real"] = "" if res is None else f"{(1 - res['f']) * res['n']:.0f}"
+        for kb_s in C6_SCAN_REBINS:                                      # the same fit at other x bin widths
+            r_s = None
+            if res is not None:
+                F_s, R_s = shape(*t["fake"], kb_s), shape(*t["real"], kb_s)
+                r_s = fit_two_templates(rebin(n_in[1:-1], kb_s), F_s[0], F_s[1], R_s[0], R_s[1])
+            row[f"f_xbin_{(xe[1] - xe[0]) * kb_s:g}"] = "" if r_s is None else f"{r_s['f']:.4f}"
+        csv_rows.append(row)
+    if not classes:
+        return csv_rows
+    n = len(classes)
+    nrow = -(-(n + 1) // C6_NCOL)                                        # room for the legend after the last panel
+    hep.style.use("ATLAS")
+    fig = plt.figure(figsize=(5.5 * C6_NCOL + 0.5, 6.5 * nrow))
+    outer = fig.add_gridspec(nrow, 1, hspace=0.16, left=0.08, right=0.98, bottom=0.14 / nrow, top=1 - 0.1 / nrow)
+    inner = [outer[i].subgridspec(2, C6_NCOL, height_ratios=(3, 1), hspace=0.05, wspace=0.25) for i in range(nrow)]
+    y_ranges, axs = [], []
+    for k, (lo, hi, xr, d, F, R, neff, res) in enumerate(classes):
+        g = inner[k // C6_NCOL]
+        ax = fig.add_subplot(g[0, k % C6_NCOL])
+        axr = fig.add_subplot(g[1, k % C6_NCOL], sharex=ax)
+        axs.append(ax)
+        xc = 0.5 * (xr[1:] + xr[:-1])
+        f, N = res["f"], res["n"]
+        fake, real = f * N * F[0], (1 - f) * N * R[0]
+        m = fake + real
+        vm = N ** 2 * (f ** 2 * F[1] + (1 - f) ** 2 * R[1])
+        ax.stairs(fake, xr, fill=True, color=C_FAKE, alpha=0.55, linewidth=0)
+        ax.stairs(m, xr, baseline=fake, fill=True, color=C_REAL, alpha=0.55, linewidth=0)
+        gap_steps(ax, m, xr, color=C_FIT, linewidth=1.8)
+        okd = d > 0
+        e = np.sqrt(d)
+        ax.errorbar(xc[okd], d[okd], yerr=e[okd], fmt="o", color=C_IN, markersize=4, capsize=0, linewidth=1.2, zorder=5)
+        vis = [m[m > 0], d[okd] + e[okd] if not logy else d[okd]]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r_ = d / m
+            er = np.sqrt(d + vm) / m
+        okr = okd & (m > 0)
+        axr.errorbar(xc[okr], r_[okr], yerr=er[okr], fmt="o", color=C_IN, markersize=4, capsize=0, linewidth=1.2)
+        axr.axhline(1, color="gray", linestyle="--")
+        axr.set_ylim(0, 2.2)
+        ax.set_xlim(xe[0], xe[-1])
+        ax.xaxis.set_tick_params(labelbottom=False)
+        if logy:
+            ax.set_yscale("log")
+        sc = np.sqrt(max(res["chi2"] / res["ndf"], 1)) if res["ndf"] > 0 else 1
+        txt = [rf"${lo} \leq p_{{T}} < {hi}$ GeV (bins of {xr[1] - xr[0]:g})",
+               f"data inside: {fmt_n(d.sum())}",
+               f"MB HIJING / p+p $N_{{\\mathrm{{eff}}}}$: {fmt_n(neff['fake'])} / {fmt_n(neff['real'])}",
+               rf"$f_{{\mathrm{{fake}}}}$ = {f:.3f}$^{{+{sc * res['err_hi']:.3f}}}_{{-{sc * res['err_lo']:.3f}}}$"
+               + rf", $N_{{\mathrm{{fake}}}}$ = {fmt_n(f * N)}",
+               rf"$\chi^2$/ndf = {res['chi2']:.0f} / {res['ndf']}"]
+        tt = ax.text(0.04, 0.96, "\n".join(txt), transform=ax.transAxes, ha="left", va="top", fontsize=12.5, linespacing=1.3)
+        y_ranges.append((ax, np.concatenate(vis), tt))
+        if k % C6_NCOL == 0:
+            ax.set_ylabel("Jets per bin")
+            axr.set_ylabel("data / fit", fontsize=14)
+        if k + C6_NCOL >= n:                                             # nothing below it: x label
+            axr.set_xlabel(r"Jet OHCal energy fraction $x$", fontsize=16)
+    header(axs[min(C6_NCOL, n) - 1], runs, r_tag, lumi)
+    for ax, vals, tt in y_ranges:                                        # highest point just below the panel text
+        frac = axes_bottom(fig, ax, tt) - 0.03
+        ax.set_ylim(*log_ylim(vals, frac)) if logy else ax.set_ylim(0, vals.max() / frac)
+    slot = inner[n // C6_NCOL][:, n % C6_NCOL:].subgridspec(1, 2, width_ratios=(1.9, 1), wspace=0.02)  # the rest of the last row
+    tax, lax = fig.add_subplot(slot[0]), fig.add_subplot(slot[1])          # text (full height) | legend
+    lax.axis("off")
+    fit_text_box(fig, tax, [
+        rf"$\bf{{{CUT_SAMPLES[sample][1]},\ 0-60\%}}$"] + sel_lines(r_tag, 0, "all")[1:3] + [
+        rf"Data: inside the window $\mu \pm {nsig}\sigma$",
+        r"Fit: $N_{\mathrm{fake}}\,$fake + $N_{\mathrm{real}}\,$real",
+        "    (unit-area templates)",
+        r"$f = N_{\mathrm{fake}} / (N_{\mathrm{fake}} + N_{\mathrm{real}}) \in [0, 1]$",
+        r"$\chi^2$: data and template errors",
+        r"Error: $\Delta\chi^2$ = 1, $\times \sqrt{\chi^2/\mathrm{ndf}}$ if > 1",
+        rf"Fitted: both templates $N_{{\mathrm{{eff}}}} \geq {C6_MIN_NEFF}$",
+        "Fake: MB HIJING reco jets, 0-60%",
+        rf"Real: PYTHIA8 p+p matched ({pp_samples[0]}-{pp_samples[-1][3:]})"],
+        fs_max=40, top=1.0, bottom=0.02)
+    lax.legend(handles=[plt.Line2D([], [], color=C_IN, marker="o", markersize=12, linestyle="none", label="data inside"),
+                        plt.Line2D([], [], color=C_FIT, linewidth=2.5, label="fit"),
+                        Patch(color=C_FAKE, alpha=0.55, label="fake\n(MB HIJING)"),
+                        Patch(color=C_REAL, alpha=0.55, label="real\n(PYTHIA8 p+p)")],
+               loc="center left", bbox_to_anchor=(-0.08, 0.5), fontsize=23, frameon=False, handlelength=1.3,
+               handletextpad=0.5, labelspacing=0.9)
+    save_fig(fig, out_dir / f"{C6_STEMS[sample]}_{nsig}sigma_{r_tag}_panels{'_logy' if logy else ''}.png", save_pdf)
+    plt.close(fig)
+    if not logy:
+        print(f"  C6 {r_tag} {sample}: f (chi2/ndf; unbounded f): " + ", ".join(
+            f"{r['pt_lo']}-{r['pt_hi']} GeV " + (f"{float(r['f']):.3f} ({float(r['chi2']):.0f}/{r['ndf']}; {float(r['f_free']):.2f})" if r["fitted"] else "-")
             for r in csv_rows))
     return csv_rows
 
@@ -2284,7 +2469,7 @@ def main():
                         help="C5 real-jet template: merged Jet-JES p+p outputs JetNN.root with the x templates (default: %(default)s)")
     parser.add_argument("--pp-gen-list", type=Path, default=PP_GEN_LIST,
                         help="Merged Fun4All p+p hist files with h_gen_integral, for the sample weights (default: %(default)s)")
-    parser.add_argument("--no-templates", action="store_true", help="Skip C5 (the template comparison)")
+    parser.add_argument("--no-templates", action="store_true", help="Skip C5 and C6 (the template comparison and fit)")
     parser.add_argument("--write-calib", type=Path, default=None,
                         help="Write the T1 quartic of every radius as the Jet-Dijet timing correction file, e.g. "
                              "files/calib/timing_dijet_fit_iternf.csv (needs both radii; default: not written)")
@@ -2385,6 +2570,12 @@ def main():
                                          save_pdf=args.save_pdf)
                     if rows5:
                         write_csv(rows5, cd / f"{C5_STEMS[sample]}_3sigma_{r_tag}.csv")
+                    rows6 = plot_cut_x_fit(inputs, templates, pp_samples, r_tag, lead_fit, runs, lumi, cd, sample=sample,
+                                           save_pdf=args.save_pdf)
+                    plot_cut_x_fit(inputs, templates, pp_samples, r_tag, lead_fit, runs, lumi, cd, sample=sample, logy=True,
+                                   save_pdf=args.save_pdf)
+                    if rows6:
+                        write_csv(rows6, cd / f"{C6_STEMS[sample]}_3sigma_{r_tag}.csv")
             for pt_lo, pt_hi in CUT_X_PT_RANGES:
                 plot_cut_x_highpt(inputs, r_tag, lead_fit, runs, lumi, cd, pt_lo, pt_hi, save_pdf=args.save_pdf)
         for sample, sub in (("all", "all_jets"), ("lead", "lead_jets")):   # every jet / the leading jet; with the dijet leading-jet window

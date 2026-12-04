@@ -18,6 +18,9 @@ This script makes, in --output-dir:
   (wiki-weighted sum of the samples).
 - S1_mean_x: <x> per C4 raw pT class of the four C5 shapes (data inside and outside the window from the C5 CSV, the MB
   HIJING and p+p templates from the hists, with the error RMS / sqrt(N_eff)), both radii, every jet.
+- S2_fit_f: the fake fraction f = N_fake / (N_fake + N_real) of the template fit of the data inside the window (C6 CSV
+  of plot_jet_dijet_timing.py) per fitted raw pT class, both radii, every jet: f with its error (Delta chi2 = 1 scaled
+  by sqrt(chi2 / ndf)) and chi2 / ndf, and f for the other x bin widths of the CSV (open markers).
 """
 
 import argparse
@@ -295,6 +298,54 @@ def plot_s1(templates, c5_dir, out_dir, save_pdf):
     plt.close(fig)
 
 
+# S2: fake fraction of the template fit
+# ---------------------------------------------------------------------------------------------------------------------
+
+S2_SCAN_COLORS = plt.get_cmap("Greys")(np.linspace(0.45, 0.95, 6))
+S2_SCAN_MARKERS = ("o", "s", "^", "v", "D", "P")
+
+
+def plot_s2(c6_dir, out_dir, save_pdf):
+    hep.style.use("ATLAS")
+    fig, axs = plt.subplots(1, 2, figsize=(20, 8.5), sharey=True)
+    for ax, r_tag in zip(axs, RADII):
+        rows = [r for r in csv.DictReader(open(c6_dir / f"C6_jetx_3sigma_{r_tag}.csv")) if r["fitted"] == "1"]
+        lo = np.array([float(r["pt_lo"]) for r in rows])
+        hi = np.array([float(r["pt_hi"]) for r in rows])
+        xc = np.sqrt(lo * hi)
+        f = np.array([float(r["f"]) for r in rows])
+        chi2 = np.array([float(r["chi2"]) for r in rows])
+        ndf = np.array([int(r["ndf"]) for r in rows])
+        sc = np.sqrt(np.maximum(chi2 / ndf, 1))
+        elo = sc * np.array([float(r["err_lo"]) for r in rows])
+        ehi = sc * np.array([float(r["err_hi"]) for r in rows])
+        scan = [k for k in rows[0] if k.startswith("f_xbin_")]
+        for j, k in enumerate(scan):                                     # spread across the class (log x)
+            pos = lo * (hi / lo) ** (0.15 + 0.7 * j / max(len(scan) - 1, 1))
+            ax.plot(pos, [float(r[k]) for r in rows], S2_SCAN_MARKERS[j], color=S2_SCAN_COLORS[j], markerfacecolor="none",
+                    markersize=9, markeredgewidth=1.6, label=f"x bins of {k[len('f_xbin_'):]}")
+        ax.errorbar(xc, f, xerr=[xc - lo, hi - xc], yerr=[elo, ehi], fmt="o", color=C_FAKE, markersize=13,
+                    markeredgecolor="black", linewidth=2.2, capsize=0, zorder=5, label="nominal fit")
+        for x_, f_, c_, n_ in zip(xc, f, chi2, ndf):
+            ax.text(x_, 1.17, rf"$\chi^2$/ndf" + f"\n{c_:.0f} / {n_}", ha="center", va="center", fontsize=14)
+        ax.axhline(1, color="grey", linestyle="--", linewidth=1)
+        ax.set_xscale("log")
+        ax.set_xticks([7, 10, 15, 20, 30], ["7", "10", "15", "20", "30"])
+        ax.set_xlim(6.5, 32)
+        ax.set_ylim(0, 1.6)
+        ax.set_xlabel(r"Reco jet raw $p_{T}$ class [GeV]")
+        mark_classes(ax, 7, 30)
+        label(ax, [rf"$\bf{{R = {RADII[r_tag]['r']}}}$, Iterative No Flow, every jet, 0–60%",     # low pT: empty there
+                   "Data inside the timing window", "Fake: MB HIJING", "Real: PYTHIA8 p+p matched"], y=0.30, fs=17)
+        h, l = ax.get_legend_handles_labels()                            # nominal fit first
+        ax.legend(h[-1:] + h[:-1], l[-1:] + l[:-1], loc="upper left", fontsize=14, frameon=False, ncol=4, columnspacing=0.8,
+                  handletextpad=0.3)
+    axs[0].set_ylabel(r"Fake fraction $f = N_{\mathrm{fake}} / (N_{\mathrm{fake}} + N_{\mathrm{real}})$", fontsize=20)
+    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.96, wspace=0.05)
+    save_fig(fig, out_dir / "S2_fit_f.png", save_pdf)
+    plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Supporting plots of the OHCal fraction templates (MB HIJING, PYTHIA8 p+p).")
     parser.add_argument("--mb-f4a-file", type=Path, default=MB_F4A_FILE, help="Merged Fun4All MB HIJING hist file (default: %(default)s)")
@@ -302,11 +353,16 @@ def main():
     parser.add_argument("--pp-list", type=Path, default=PP_LIST, help="Merged Jet-JES p+p outputs (default: %(default)s)")
     parser.add_argument("--pp-gen-list", type=Path, default=PP_GEN_LIST, help="Merged Fun4All p+p hist files (default: %(default)s)")
     parser.add_argument("--c5-dir", type=Path, default=C5_DIR, help="Directory of the C5 CSVs (default: %(default)s)")
+    parser.add_argument("--c6-dir", type=Path, default=C5_DIR, help="Directory of the C6 CSVs (default: %(default)s)")
+    parser.add_argument("--only-s2", action="store_true", help="Make only S2 (from the C6 CSVs)")
     parser.add_argument("-o", "--output-dir", type=Path, default=OUT_DIR, help="Output directory (default: %(default)s)")
     parser.add_argument("--save-pdf", action="store_true", help="Save PDF versions in addition to PNG")
     args = parser.parse_args()
 
     out = args.output_dir
+    if args.only_s2:
+        plot_s2(args.c6_dir, out, args.save_pdf)
+        return
     _, cvals, cedges = plot_m1(args.mb_f4a_file, args.mb_file, out, args.save_pdf)
     for r_tag in RADII:
         plot_m2(args.mb_file, cvals, cedges, r_tag, out, args.save_pdf)
@@ -316,6 +372,7 @@ def main():
         plot_p2(samples, weights, r_tag, out, args.save_pdf)
     templates, _ = load_templates(args.mb_file, args.pp_list, args.pp_gen_list, list(RADII))
     plot_s1(templates, args.c5_dir, out, args.save_pdf)
+    plot_s2(args.c6_dir, out, args.save_pdf)
 
 
 if __name__ == "__main__":
