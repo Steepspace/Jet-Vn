@@ -68,6 +68,8 @@ This script makes:
    data and template errors, f = N_fake / (N_fake + N_real) in [0, 1]; only classes where both templates have
    >= C6_MIN_NEFF effective jets), with data / fit below; C6_<jetx|leadx>_3sigma_<r>.csv with f, its errors, the fitted
    N, N_fake and N_real, chi2, ndf, the unbounded best f and f for x bins of 0.05 ... 0.25 (f_xbin_<w>).
+   timing/cut/C6_<jetx|leadx>_chi2scan_3sigma_<r>_panels: the chi2 scans behind the C6 fits (chi2 vs f, and a zoom on
+   chi2 - chi2_min with the Delta chi2 = 1 and chi2 / ndf levels of the errors).
    timing/run_groups/: the two run groups of X2_runs2 (before and from --run-split on), late - early in the lower panels:
    R1_time_vs_x_<r>_<dijet|incl>_runs2: the T1 profile (uncorrected, with the dijet T1 quartic) and the corrected
    profile per group;
@@ -1707,7 +1709,8 @@ def fit_two_templates(d, F, vF, R, vR):
     each f the normalization N is fitted by iterating the weighted least-squares solution with the bin variances
     d + N^2 (f^2 vF + (1 - f)^2 vR) (bins where that is 0 are left out). ndf = bins - 2 (f, N). The f error is the
     Delta chi2 = 1 range of the profiled scan (one-sided at a bound). Returns f, its lower and upper errors, N, chi2,
-    ndf, and the unbounded scan's f and chi2."""
+    ndf, the unbounded scan's f and chi2, and both scans (scan_f / scan_chi2 on C6_F_GRID, free_f / free_chi2 on
+    C6_F_FREE) for the chi2 scan plot."""
     def scan(fs):
         fs = fs[:, None]
         S = fs * F + (1 - fs) * R
@@ -1730,7 +1733,8 @@ def fit_two_templates(d, F, vF, R, vR):
     cf, _ = scan(C6_F_FREE)
     j = int(np.argmin(cf))
     return {"f": f, "err_lo": f - band.min(), "err_hi": band.max() - f, "n": N[i], "chi2": c[i],
-            "ndf": int(used.sum()) - 2, "f_free": C6_F_FREE[j], "chi2_free": cf[j]}
+            "ndf": int(used.sum()) - 2, "f_free": C6_F_FREE[j], "chi2_free": cf[j],
+            "scan_f": C6_F_GRID, "scan_chi2": c, "free_f": C6_F_FREE, "free_chi2": cf}
 
 
 def plot_cut_x_fit(inputs, templates, pp_samples, r_tag, fit, runs, lumi, out_dir, nsig=3, sample="all", logy=False,
@@ -1775,6 +1779,8 @@ def plot_cut_x_fit(inputs, templates, pp_samples, r_tag, fit, runs, lumi, out_di
         csv_rows.append(row)
     if not classes:
         return csv_rows
+    if not logy:
+        plot_cut_x_chi2scan(classes, r_tag, runs, lumi, out_dir, nsig, sample, save_pdf)
     n = len(classes)
     nrow = -(-(n + 1) // C6_NCOL)                                        # room for the legend after the last panel
     hep.style.use("ATLAS")
@@ -1856,6 +1862,98 @@ def plot_cut_x_fit(inputs, templates, pp_samples, r_tag, fit, runs, lumi, out_di
             f"{r['pt_lo']}-{r['pt_hi']} GeV " + (f"{float(r['f']):.3f} ({float(r['chi2']):.0f}/{r['ndf']}; {float(r['f_free']):.2f})" if r["fitted"] else "-")
             for r in csv_rows))
     return csv_rows
+
+
+C6_SCAN_STEMS = {"all": "C6_jetx_chi2scan", "lead": "C6_leadx_chi2scan"}
+C6_SCAN_RANGE = (-0.5, 2.5)                                # f range of the full scan panels
+C6_ZOOM_MIN, C6_ZOOM_MAX = 0.01, 0.5                       # smallest / largest half width of the zoom around the best f
+
+
+def plot_cut_x_chi2scan(classes, r_tag, runs, lumi, out_dir, nsig=3, sample="all", save_pdf=False):
+    """The chi2 scans behind the C6 fits, one panel per fitted class in the C6 layout. Top: chi2 (minimized over N at
+    each f) vs f, log y: solid on [0, 1] (the range of the fit), dashed outside it (the unbounded scan), the best f in
+    [0, 1] (orange) and without the limit (grey) marked. Bottom: chi2 - chi2_min near the best f, with Delta chi2 = 1
+    (the error before scaling) and Delta chi2 = chi2 / ndf (the scaled error shown on C6)."""
+    n = len(classes)
+    nrow = -(-(n + 1) // C6_NCOL)
+    hep.style.use("ATLAS")
+    fig = plt.figure(figsize=(5.5 * C6_NCOL + 0.5, 6.5 * nrow))
+    outer = fig.add_gridspec(nrow, 1, hspace=0.2, left=0.08, right=0.98, bottom=0.14 / nrow, top=1 - 0.1 / nrow)
+    inner = [outer[i].subgridspec(2, C6_NCOL, height_ratios=(1.4, 1), hspace=0.3, wspace=0.28) for i in range(nrow)]
+    axs = []
+    for k, (lo, hi, xr, d, F, R, neff, res) in enumerate(classes):
+        g = inner[k // C6_NCOL]
+        ax, axz = fig.add_subplot(g[0, k % C6_NCOL]), fig.add_subplot(g[1, k % C6_NCOL])
+        axs.append(ax)
+        f, c0, ndf = res["f"], res["chi2"], res["ndf"]
+        ff, cf = res["free_f"], res["free_chi2"]
+        win = (ff >= C6_SCAN_RANGE[0]) & (ff <= C6_SCAN_RANGE[1])
+        inside = (ff >= 0) & (ff <= 1)
+        ax.axvspan(C6_SCAN_RANGE[0], 0, color="0.92", zorder=0)
+        ax.axvspan(1, C6_SCAN_RANGE[1], color="0.92", zorder=0)
+        ax.plot(ff[win & (ff <= 0)], cf[win & (ff <= 0)], "--", color="0.35", linewidth=1.6)
+        ax.plot(ff[win & (ff >= 1)], cf[win & (ff >= 1)], "--", color="0.35", linewidth=1.6)
+        ax.plot(res["scan_f"], res["scan_chi2"], "-", color="black", linewidth=2.2)
+        ax.axvline(f, color=C_FAKE, linewidth=2.2)
+        if abs(res["f_free"] - f) > 1e-3:
+            ax.axvline(res["f_free"], color="0.45", linestyle=":", linewidth=2.0)
+        ax.set_yscale("log")
+        vals = cf[win & np.isfinite(cf) & (cf > 0)]
+        ax.set_ylim(vals.min() / 1.5, vals.max() * 30)
+        ax.set_xlim(*C6_SCAN_RANGE)
+        ax.set_xlabel(r"$f$", fontsize=16, labelpad=0)
+        sc = np.sqrt(max(c0 / ndf, 1)) if ndf > 0 else 1
+        ax.text(0.04, 0.96, "\n".join([
+            rf"${lo} \leq p_{{T}} < {hi}$ GeV",
+            rf"best $f$ in [0, 1]: {f:.3f}, $\chi^2$/ndf = {c0:.0f} / {ndf}",
+            rf"without the limit: $f$ = {res['f_free']:.2f}, $\chi^2$ = {res['chi2_free']:.0f}"]),
+            transform=ax.transAxes, ha="left", va="top", fontsize=12.5, linespacing=1.3,
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1))
+        # zoom: chi2 - chi2_min around the best f
+        hw = min(max(2.5 * sc * max(res["err_lo"], res["err_hi"]), C6_ZOOM_MIN), C6_ZOOM_MAX)
+        zl, zh = f - hw, f + hw
+        zf = (ff >= zl) & (ff <= zh)
+        zs = (res["scan_f"] >= zl) & (res["scan_f"] <= zh)
+        axz.plot(ff[zf & ~inside], cf[zf & ~inside] - c0, ".", color="0.35", markersize=2.5)
+        axz.plot(res["scan_f"][zs], res["scan_chi2"][zs] - c0, "-", color="black", linewidth=2.2)
+        top = 2.5 * max(1.0, c0 / ndf)
+        axz.axhline(1, color="tab:blue", linestyle="--", linewidth=1.6)
+        if c0 / ndf > 1:
+            axz.axhline(c0 / ndf, color="tab:red", linestyle="--", linewidth=1.6)
+            axz.axvspan(f - sc * res["err_lo"], f + sc * res["err_hi"], color="tab:red", alpha=0.12, linewidth=0)
+        axz.axvspan(f - res["err_lo"], f + res["err_hi"], color="tab:blue", alpha=0.25, linewidth=0)
+        axz.axvline(f, color=C_FAKE, linewidth=2.2)
+        zv = np.r_[res["scan_chi2"][zs] - c0, cf[zf] - c0]
+        axz.set_ylim(max(min(zv.min(), 0) * 1.1, -top), top)
+        axz.set_xlim(zl, zh)
+        axz.set_xlabel(r"$f$ (zoom)", fontsize=16, labelpad=0)
+        if k % C6_NCOL == 0:
+            ax.set_ylabel(r"$\chi^2$ (best $N$ at each $f$)", fontsize=16)
+            axz.set_ylabel(r"$\chi^2 - \chi^2_{\min}$", fontsize=16)
+    header(axs[min(C6_NCOL, n) - 1], runs, r_tag, lumi)
+    slot = inner[n // C6_NCOL][:, n % C6_NCOL:].subgridspec(1, 2, width_ratios=(1.9, 1), wspace=0.02)
+    tax, lax = fig.add_subplot(slot[0]), fig.add_subplot(slot[1])
+    lax.axis("off")
+    fit_text_box(fig, tax, [
+        rf"$\bf{{{CUT_SAMPLES[sample][1]},\ 0-60\%}}$",
+        rf"Data inside the window $\mu \pm {nsig}\sigma$",
+        r"Model: $N\,[f\,$fake + $(1 - f)\,$real$]$",
+        r"At each $f$: $N$ fitted, $\chi^2$ computed",
+        r"Fit result: the $f$ in [0, 1] with the lowest $\chi^2$",
+        r"Error: where $\chi^2$ rises by 1,",
+        r"    widened by $\sqrt{\chi^2/\mathrm{ndf}}$ (rise by $\chi^2$/ndf)",
+        "Grey: outside [0, 1], not allowed in the fit"],
+        fs_max=40, top=1.0, bottom=0.02)
+    lax.legend(handles=[plt.Line2D([], [], color="black", linewidth=2.2, label=r"$\chi^2$, $f$ in [0, 1]"),
+                        plt.Line2D([], [], color="0.35", linestyle="--", linewidth=1.6, label=r"$\chi^2$, $f$ outside"),
+                        plt.Line2D([], [], color=C_FAKE, linewidth=2.2, label=r"best $f$"),
+                        plt.Line2D([], [], color="0.45", linestyle=":", linewidth=2.0, label="best $f$,\nno limit"),
+                        Patch(color="tab:blue", alpha=0.25, label=r"$\Delta\chi^2 = 1$"),
+                        Patch(color="tab:red", alpha=0.12, label=r"$\Delta\chi^2 = \chi^2$/ndf")],
+               loc="center left", bbox_to_anchor=(-0.08, 0.5), fontsize=21, frameon=False, handlelength=1.3,
+               handletextpad=0.5, labelspacing=0.8)
+    save_fig(fig, out_dir / f"{C6_SCAN_STEMS[sample]}_{nsig}sigma_{r_tag}_panels.png", save_pdf)
+    plt.close(fig)
 
 
 # R1 / R2: timing profiles of the two run groups of X2_runs2 (before and from --run-split on)
