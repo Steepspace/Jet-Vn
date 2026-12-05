@@ -52,17 +52,20 @@ int GlobalQA::Init([[maybe_unused]] PHCompositeNode *topNode)
     {
       if (m_do_ep)
       {
-        // sEPD - Event Plane: Psi_2 used by the UE subtraction, Q vectors per arm (n = 2, 3 per entry)
-        // and calibration status
-        tree->Branch(name("psi2_NS").c_str(), &m_data.psi2_NS);
+        // sEPD - Event Plane: Q vectors per arm (raw, recentered, flattened), flattened North+South
+        // Q vector (n = 2, 3 per entry) and calibration status
         for (unsigned int arm = 0; arm < kNArm; ++arm)
         {
           const std::string arm_name = kArmNames[arm];
           tree->Branch(name("qx_raw_" + arm_name).c_str(), &m_data.qx_raw[arm]);
           tree->Branch(name("qy_raw_" + arm_name).c_str(), &m_data.qy_raw[arm]);
+          tree->Branch(name("qx_rec_" + arm_name).c_str(), &m_data.qx_rec[arm]);
+          tree->Branch(name("qy_rec_" + arm_name).c_str(), &m_data.qy_rec[arm]);
           tree->Branch(name("qx_" + arm_name).c_str(), &m_data.qx[arm]);
           tree->Branch(name("qy_" + arm_name).c_str(), &m_data.qy[arm]);
         }
+        tree->Branch(name("qx_NS").c_str(), &m_data.qx_NS);
+        tree->Branch(name("qy_NS").c_str(), &m_data.qy_NS);
         tree->Branch(name("ep_status").c_str(), &m_data.ep_status);
       }
 
@@ -390,21 +393,28 @@ int GlobalQA::process_event_plane(PHCompositeNode *topNode)
 
   EPStatus status = get_ep_status(epd_S, epd_N, epd_NS);
   m_data.ep_status = status;
-  m_data.psi2_NS = epd_NS->get_shifted_psi(2);
-
-  // Q vectors of all harmonics per arm, raw and calibrated
+  // Q vectors of all harmonics per arm (raw, recentered, calibrated) and calibrated North+South
   const std::array<const Eventplaneinfo *, kNArm> ep_arms = {epd_S, epd_N};
   for (unsigned int arm = 0; arm < kNArm; ++arm)
   {
     for (unsigned int n : kEPHarmonics)
     {
       const auto [qx_raw, qy_raw] = ep_arms[arm]->get_qvector_raw(n);
+      const auto [qx_rec, qy_rec] = ep_arms[arm]->get_qvector_recentered(n);
       const auto [qx, qy] = ep_arms[arm]->get_qvector(n);
       m_data.qx_raw[arm].push_back(static_cast<float>(qx_raw));
       m_data.qy_raw[arm].push_back(static_cast<float>(qy_raw));
+      m_data.qx_rec[arm].push_back(static_cast<float>(qx_rec));
+      m_data.qy_rec[arm].push_back(static_cast<float>(qy_rec));
       m_data.qx[arm].push_back(static_cast<float>(qx));
       m_data.qy[arm].push_back(static_cast<float>(qy));
     }
+  }
+  for (unsigned int n : kEPHarmonics)
+  {
+    const auto [qx, qy] = epd_NS->get_qvector(n);
+    m_data.qx_NS.push_back(static_cast<float>(qx));
+    m_data.qy_NS.push_back(static_cast<float>(qy));
   }
 
   if (m_do_hist)
@@ -723,11 +733,14 @@ int GlobalQA::ResetEvent([[maybe_unused]] PHCompositeNode *topNode)
   {
     m_data.qx_raw[arm].clear();
     m_data.qy_raw[arm].clear();
+    m_data.qx_rec[arm].clear();
+    m_data.qy_rec[arm].clear();
     m_data.qx[arm].clear();
     m_data.qy[arm].clear();
   }
+  m_data.qx_NS.clear();
+  m_data.qy_NS.clear();
   m_data.ep_status = -1;
-  m_data.psi2_NS = std::numeric_limits<double>::quiet_NaN();
 
   // sEPD - QA
   m_data.sepd_charge_south = 0;

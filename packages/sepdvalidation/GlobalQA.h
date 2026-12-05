@@ -52,7 +52,7 @@ class GlobalQA : public SubsysReco
   // input nodes: event plane map (EventPlaneReco) and calibrated sEPD towers
   void set_ep_node(const std::string &name) { m_ep_node = name; }
   void set_sepd_node(const std::string &name) { m_sepd_node = name; }
-  // appended to every tree branch and histogram name, e.g. "_emb" -> psi2_NS_emb, so a second
+  // appended to every tree branch and histogram name, e.g. "_emb" -> qx_NS_emb, so a second
   // instance (other event plane / sEPD node) can share the tree and the histogram manager
   void set_name_suffix(const std::string &suffix) { m_suffix = suffix; }
 
@@ -220,17 +220,23 @@ class GlobalQA : public SubsysReco
 
   struct EventData
   {
-    // sEPD - Psi_2 of the calibrated North+South Q vector, as used by the UE subtraction
-    // (DetermineTowerBackground, do_flow = 3: get_shifted_psi(2)); NaN if not filled or Q = (0, 0)
-    double psi2_NS{std::numeric_limits<double>::quiet_NaN()};
-
     // sEPD - Q vectors per arm (South, North), each indexed by harmonic (kEPHarmonics: n = 2, 3).
     // Normalized by the arm's sEPD charge (EventPlaneReco); Psi_n = atan2(qy, qx) / n.
+    // qx_rec/qy_rec: recentered, (0, 0) unless ep_status == EP_CALIBRATED
     // qx/qy: recentered + flattened, equal to the raw Q unless ep_status == EP_CALIBRATED
     std::array<std::vector<float>, kNArm> qx_raw;
     std::array<std::vector<float>, kNArm> qy_raw;
+    std::array<std::vector<float>, kNArm> qx_rec;
+    std::array<std::vector<float>, kNArm> qy_rec;
     std::array<std::vector<float>, kNArm> qx;
     std::array<std::vector<float>, kNArm> qy;
+
+    // sEPD - North+South Q vector, recentered + flattened only (same layout and fallback as qx/qy).
+    // EventPlaneReco builds it as Q_S,rec + Q_N,rec and then flattens it with its own matrix, so the
+    // raw / recentered NS follow from the arms. The UE subtraction's Psi_2 (DetermineTowerBackground,
+    // do_flow = 3: get_shifted_psi(2)) is GetPsi(qx_NS[0], qy_NS[0], 2).
+    std::vector<float> qx_NS;
+    std::vector<float> qy_NS;
     int ep_status{-1};  // EPStatus, -1 if not filled
 
     // sEPD - QA
