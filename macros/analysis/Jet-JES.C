@@ -61,7 +61,8 @@
 //    dz = z_MBD - z_truth, so the matching efficiency can be plotted vs the vertex error.
 //  - dump_pt_min > 0: every fiducial truth jet with pT >= dump_pt_min that fails the matching is written, with the
 //    event's truth and reco jets and the vertices, to <output_dir>/Jet-JES_<input>_failed_matches.txt.
-// Event plane angle (OVERLAY trees with psi2_NS_emb and / or psi2_NS; tasks/jet-jes-overlay-flow.md): angle "psiemb"
+// Event plane angle (OVERLAY trees with psi2_NS_emb and / or psi2_NS, or in newer trees the flattened North+South
+//  Q vectors qx_NS(_emb), qy_NS(_emb), from which Psi_2 = atan2(qy, qx) / 2; tasks/jet-jes-overlay-flow.md): angle "psiemb"
 //  (Psi_2 of the data+MC sEPD, the main one) and "psidata" (data sEPD, cross-check). Events need ep_status == 0 for
 //  every angle in the trees. dphi = |phi - Psi_2| folded to [0, pi/2], 12 bins of pi/24; fiducial truth jets, eta inclusive:
 //  - h2Resp_<raw|calib>_<r>_<ue>_<angle>_dphi<k>_cent_<lo>_<hi>: response vs pT_truth in Delta phi bin k (of the truth jet);
@@ -220,13 +221,15 @@ class JetJES
   struct AngleConfig
   {
     std::string_view name;    // in the histogram names
-    std::string_view psi;     // Psi_2 branch
+    std::string_view psi;     // Psi_2 branch (older trees)
+    std::string_view qx;      // flattened North+South Q vector branches (newer trees, n = 2 at index 0):
+    std::string_view qy;      //   Psi_2 = atan2(qy, qx) / 2, as EventPlaneReco's get_shifted_psi(2)
     std::string_view status;  // event plane calibration status branch (0: calibrated)
   };
 
   static constexpr std::array<AngleConfig, 2> m_angle_configs = {{
-      {"psiemb", "psi2_NS_emb", "ep_status_emb"},
-      {"psidata", "psi2_NS", "ep_status"}
+      {"psiemb", "psi2_NS_emb", "qx_NS_emb", "qy_NS_emb", "ep_status_emb"},
+      {"psidata", "psi2_NS", "qx_NS", "qy_NS", "ep_status"}
   }};
   static constexpr size_t m_num_angles = m_angle_configs.size();
 
@@ -340,6 +343,9 @@ class JetJES
     // [angle]: Psi_2 and its calibration status (m_angle_configs)
     std::array<double, m_num_angles> psi2{};
     std::array<int, m_num_angles> ep_status{};
+    // [angle]: North+South Q vector, set if the trees store it instead of Psi_2 (then psi2 is computed from it)
+    std::array<std::vector<float> *, m_num_angles> qx_NS{};
+    std::array<std::vector<float> *, m_num_angles> qy_NS{};
 
     // leading truth R=0.4 jet pT, the pT-hat sample generator trigger variable
     double max_pt_truth_r04{0};
@@ -533,13 +539,24 @@ void JetJES::setup_chain()
     for (size_t ia = 0; ia < m_num_angles; ++ia)
     {
       const AngleConfig &ac = m_angle_configs[ia];
+      std::string_view source;
       if (m_chain->GetBranch(std::string(ac.psi).c_str()))
       {
         set_branch(std::string(ac.psi), &ed.psi2[ia]);
+        source = ac.psi;
+      }
+      else if (m_chain->GetBranch(std::string(ac.qx).c_str()))
+      {
+        set_branch(std::string(ac.qx), &ed.qx_NS[ia]);
+        set_branch(std::string(ac.qy), &ed.qy_NS[ia]);
+        source = ac.qx;
+      }
+      if (!source.empty())
+      {
         set_branch(std::string(ac.status), &ed.ep_status[ia]);
         m_angles.push_back(ia);
       }
-      std::cout << std::format("Event plane angle {} ({}): {}\n", ac.name, ac.psi, m_angles.empty() || m_angles.back() != ia ? "not in the trees" : "found, filling the dphi histograms");
+      std::cout << std::format("Event plane angle {} ({}): {}\n", ac.name, source.empty() ? ac.psi : source, source.empty() ? "not in the trees" : "found, filling the dphi histograms");
     }
   }
 
@@ -1442,6 +1459,18 @@ void JetJES::process_events()
     // Load Event Data from TChain
     m_chain->GetEntry(event);
     m_entry = event;
+
+    // Psi_2 from the North+South Q vector (trees without the Psi_2 branch); NaN for Q = (0, 0), as GetPsi
+    for (size_t ia : m_angles)
+    {
+      const std::vector<float> *qx = ed.qx_NS[ia];
+      const std::vector<float> *qy = ed.qy_NS[ia];
+      if (qx != nullptr)
+      {
+        const bool valid = !qx->empty() && !qy->empty() && (qx->front() != 0 || qy->front() != 0);
+        ed.psi2[ia] = valid ? std::atan2(static_cast<double>(qy->front()), static_cast<double>(qx->front())) / 2 : std::numeric_limits<double>::quiet_NaN();
+      }
+    }
 
     if (event % 100000 == 0)
     {

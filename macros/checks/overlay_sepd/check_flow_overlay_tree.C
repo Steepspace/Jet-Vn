@@ -1,5 +1,6 @@
 // Check of a Fun4All_BkgSub overlay tree made with do_flow = 3 (tasks/jet-jes-overlay-flow.md):
-// the iter / iteremb / iternf jets and the two sEPD event planes (psi2_NS, psi2_NS_emb).
+// the iter / iteremb / iternf jets and the two sEPD event planes (psi2_NS, psi2_NS_emb; in newer trees aliased
+// from the North+South Q vectors qx_NS(_emb), qy_NS(_emb)).
 // Prints the new branches, the event-plane status, Psi_2(emb) - Psi_2(data), the sEPD charge added
 // by the MC and the jet counts per UE method.
 //
@@ -56,11 +57,22 @@ void check_flow_overlay_tree(const std::string &tree_file = "tree.root")
   }
   std::cout << "tree " << t->GetName() << " entries " << t->GetEntries() << std::endl;
 
+  // newer trees store the flattened North+South Q vector (n = 2 at index 0) instead of Psi_2
+  for (const char *suffix : {"", "_emb"})
+  {
+    const std::string psi = std::format("psi2_NS{}", suffix);
+    if (!t->GetBranch(psi.c_str()) && t->GetBranch(std::format("qx_NS{}", suffix).c_str()))
+    {
+      t->SetAlias(psi.c_str(), std::format("atan2(qy_NS{0}[0],qx_NS{0}[0])/2", suffix).c_str());
+      std::cout << psi << ": alias from qx_NS" << suffix << ", qy_NS" << suffix << std::endl;
+    }
+  }
+
   std::cout << "event-plane / sEPD / UE branches:";
   for (auto *b : *t->GetListOfBranches())
   {
     TString n = b->GetName();
-    if (n.Contains("psi2") || n.Contains("ep_status") || n.Contains("sepd_charge") || n.BeginsWith("seeds") ||
+    if (n.Contains("psi2") || n.Contains("_NS") || n.Contains("ep_status") || n.Contains("sepd_charge") || n.BeginsWith("seeds") ||
         n.BeginsWith("calo_v2") || n.BeginsWith("is_flow_failure") || n.BeginsWith("pt_calib_"))
     {
       std::cout << " " << n;
