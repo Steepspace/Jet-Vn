@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Leading-jet checks in the clean dijet sample (tasks/jet-dijet-timing.md), from the Jet-Dijet production with the
-dijet timing hists (first in 11-10-26) and the leading-jet pT per selection (from 11-11-26 on), the production 11-11-26.
+dijet timing hists (first in 11-10-26) and the leading-jet pT per selection (from 11-11-26 on). Default production
+jetDijet/12-06-26 (f4a_bkgsub 12-04-26, iter = flow-modulated UE subtraction jets; tasks/jet-dijet-timing-iter.md); the
+iternf productions up to 11-19-26 are in tasks/jet-dijet-timing.md. The jet type is read from the hEvent title
+(productions before 12-06-26: iternf). The C5 / C6 OHCal fraction templates are iternf MC, so they are made for iternf
+productions only.
 
 Jet-Dijet.C applies one pT_sub cut per radius (the 0-20% cut of the purity scan, R = 0.2: 14.25 GeV, R = 0.3: 21.5 GeV,
 raw, delta phi > 7pi/8) to every centrality class and fills, per radius:
@@ -76,7 +80,7 @@ This script makes:
    R2_jetpt_<r>_all_runs2[_zoom60]: the T5 all profile <t> vs raw pT per group, uncorrected (h2JetTimePt, productions
    after 11-17-26) and corrected; R2_leadpt_<r>_lead_runs2[_zoom60]: the T4 lead profile per group, corrected.
    With --write-calib PATH, the T1 fits are written as the timing correction file of Jet-Dijet.C
-   (files/calib/timing_dijet_fit_iternf.csv).
+   (files/calib/timing_dijet_fit_<jet type>.csv).
 """
 
 import argparse
@@ -106,7 +110,7 @@ from plot_jet_noflow_compare import parse_list_file, load_luminosity
 from plot_jet_iternf_timing import StageTimer, add_header
 from plot_jet_dijet_control import RADII, JET_PT_MIN, cent_label
 
-CACHE_VERSION = 8                                          # 2: leading-jet raw pT per selection (11-11-26 on); 3: t vs x per (class, pT_lead) bin; 4: corrected dijet t (11-12-26 on); 5: grid classes from the hist names; 6: corrected t vs pT (11-12-26-v2 on); 7: sums per X2_runs2 run group, uncorrected lead t vs pT; 8: x vs corrected t per raw pT class (after 11-19-26)
+CACHE_VERSION = 9                                          # 2: leading-jet raw pT per selection (11-11-26 on); 3: t vs x per (class, pT_lead) bin; 4: corrected dijet t (11-12-26 on); 5: grid classes from the hist names; 6: corrected t vs pT (11-12-26-v2 on); 7: sums per X2_runs2 run group, uncorrected lead t vs pT; 8: x vs corrected t per raw pT class (after 11-19-26); 9: jet type in the layout
 
 SELS = ("dijet", "incl")                                   # timing hists: dijet sample, inclusive comparison
 SEL_LABEL = {"dijet": "Dijet", "incl": "Inclusive"}
@@ -169,8 +173,12 @@ def read_layout(path):
                 classes.add((int(m.group(3)), int(m.group(4))))
         first = next(k for k in names if NAME_RE.match(k))
         h = f[first]
+        # jet type from the hEvent title, "Events (<type> jets)" (12-06-26 on); older productions read iternf jets
+        m_jt = re.search(r"\((\w+) jets\)", f["hEvent"].title or "")
+        jet_type = m_jt.group(1) if m_jt else "iternf"
         hp = f["h2JetPtCent_r02_all"]
-        layout = {"lead_edges": {r: sorted(v) for r, v in lead.items()},
+        layout = {"jet_type": jet_type,
+                  "lead_edges": {r: sorted(v) for r, v in lead.items()},
                   "cent_classes": sorted(classes),
                   "x_edges": h.axis(0).edges(),
                   "t_edges": h.axis(1).edges(),
@@ -2512,13 +2520,13 @@ def x_moment_rows(X, gi, glabels):
     return rows
 
 
-def write_timing_calib(fits, source, path):
+def write_timing_calib(fits, source, path, jet_type):
     """The Jet-Dijet timing correction (one 0-60% row per radius), in the columns of timing_correction_iternf.csv:
     t_corr = t - t0 - f(clamp(x, x_lo, x_hi)), f = sum_i c_i x^i (coefficients lowest power first)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as f:
         f.write(f"# t_corr = t - t0 - f(clamp(x, x_lo, x_hi)), f = sum_i c_i x^i; quartic fitted to the dijet leading-jet "
-                f"profile <t - t0> vs x (T1 of plot_jet_dijet_timing.py), 0-60%, all pT_lead; input {source}\n")
+                f"profile <t - t0> vs x (T1 of plot_jet_dijet_timing.py), 0-60%, all pT_lead; {jet_type} jets; input {source}\n")
         f.write("radius,cent_lo,cent_hi,x_lo,x_hi," + ",".join(f"c{i}" for i in range(T1_FIT_DEG + 1)) + "\n")
         for r_tag, fit in sorted(fits.items()):
             c = fit["c"][::-1]                                           # lowest power first
@@ -2541,11 +2549,11 @@ def write_csv(rows, path):
 def main():
     parser = argparse.ArgumentParser(description="Leading-jet checks in the clean dijet sample: jet pT tail and OHCal "
                                                  "fraction (Jet-Dijet output with the dijet timing hists).")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetDijet/11-19-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetDijet/12-06-26/test.list"),
                         help="List of Jet-Dijet merged ROOT files named <run>.root (default: %(default)s)")
-    parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/10-30-26/test.list"),
+    parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-01-26/test.list"),
                         help="List of Event QA ROOT files named <run>.root with hLuminosity (default: %(default)s)")
-    parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/dijet_timing"),
+    parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/dijet_timing_iter"),
                         help="Output directory (default: %(default)s)")
     parser.add_argument("--runs", nargs="*", type=int, help="Specific run number(s) to combine (default: all runs in the list)")
     parser.add_argument("--radii", nargs="+", choices=list(RADII), default=list(RADII), help="Jet radii (default: both)")
@@ -2570,7 +2578,7 @@ def main():
     parser.add_argument("--no-templates", action="store_true", help="Skip C5 and C6 (the template comparison and fit)")
     parser.add_argument("--write-calib", type=Path, default=None,
                         help="Write the T1 quartic of every radius as the Jet-Dijet timing correction file, e.g. "
-                             "files/calib/timing_dijet_fit_iternf.csv (needs both radii; default: not written)")
+                             "files/calib/timing_dijet_fit_<jet type>.csv (needs both radii; default: not written)")
     args = parser.parse_args()
     if args.write_calib is not None and set(args.radii) != set(RADII):
         sys.exit("--write-calib needs both radii (the macro requires a row for each)")
@@ -2609,8 +2617,12 @@ def main():
     print(f"{len(runs)} runs; run groups: " + ", ".join(f"{l} ({(gi == g).sum()} runs)" for g, l in enumerate(glabels) if l))
 
     out = args.output_dir
+    jet_type = inputs["layout"]["jet_type"]
+    print(f"Jet type: {jet_type}")
     templates, pp_samples = None, []
-    if not args.no_templates:
+    if not args.no_templates and jet_type != "iternf":
+        print(f"C5 / C6 skipped: the templates are iternf MC, the production has {jet_type} jets")
+    elif not args.no_templates:
         missing = [p for p in (args.mb_file, args.pp_list, args.pp_gen_list) if not p.exists()]
         if missing:
             print(f"C5 skipped, missing: {', '.join(map(str, missing))}")
@@ -2697,7 +2709,7 @@ def main():
         tick(r_tag)
 
     if args.write_calib is not None:
-        write_timing_calib(fits, args.file, args.write_calib)
+        write_timing_calib(fits, args.file, args.write_calib, inputs["layout"]["jet_type"])
 
 
 if __name__ == "__main__":
