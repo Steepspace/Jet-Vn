@@ -35,6 +35,7 @@ import argparse
 import concurrent.futures
 import csv
 import os
+import textwrap
 from pathlib import Path
 import re
 import sys
@@ -360,10 +361,24 @@ def finish_grid(fig, axes, side, handles, lines, ylabel, title, run, r_jet, xlab
         ax.set_ylabel(ylabel, fontsize=15)
     axes[0, 0].set_ylim(*ylim)
     side.legend(handles=handles, loc="upper left", frameon=False, fontsize=13)
-    side.text(0.02, 0.40, "\n".join(lines), transform=side.transAxes, ha="left", va="top", fontsize=13)
-    axes[0, 0].text(0.0, 1.02, title, transform=axes[0, 0].transAxes, ha="left", va="bottom", fontsize=15)
+    # the title and the info lines inside the figure (in the legend panel), not above the panels
+    title = textwrap.fill(title, 36)
+    side.text(0.02, 0.62, title, transform=side.transAxes, ha="left", va="top", fontsize=14, fontweight="bold")
+    side.annotate("\n".join(lines), xy=(0.02, 0.62), xycoords="axes fraction", xytext=(0, -(title.count("\n") + 1) * 14 * 1.3 - 6),
+                  textcoords="offset points", ha="left", va="top", fontsize=13)
     add_header(axes[0, 3], run, r_jet, None)
     plt.subplots_adjust(left=0.06, right=0.99, bottom=0.08, top=0.94, wspace=0.04, hspace=0.12)
+
+
+def panel_info(axes, lines, y0=0.96, first_offset=1, fontsize=14):
+    """Info lines under a label already at the top left of each panel (first_offset: lines taken by that label), spread over
+    the given panels in order. Common info goes in the first panel only (pass axes[:1])."""
+    n = len(axes)
+    chunks = [lines[i * len(lines) // n:(i + 1) * len(lines) // n] for i in range(n)]
+    for ax, chunk in zip(axes, chunks):
+        if chunk:
+            ax.annotate("\n".join(chunk), xy=(0.04, y0), xycoords="axes fraction", xytext=(0, -first_offset * fontsize * 1.35 - 4),
+                        textcoords="offset points", ha="left", va="top", fontsize=fontsize)
 
 
 def y_range(ys, below=0.45, above=0.35, floor=0.01):
@@ -412,14 +427,14 @@ def plot_dphi_methods(fits, mods, r_tag, angle, calib, pt, kind, methods, run, o
         ax.tick_params(labelbottom=True)
         ax.text(0.04, 0.96, METHODS[ue]["label"], transform=ax.transAxes, ha="left", va="top", fontsize=16)
         ax.legend(loc="lower left", frameon=False, fontsize=12, ncol=2, columnspacing=0.8, handletextpad=0.3)
-    axes[0].set_ylim(*y_range(ys, below=0.85, above=0.45))
+    axes[0].set_ylim(*y_range(ys, below=0.85, above=1.15))
     axes[0].set_ylabel(JES_YLABEL if kind == "jes" else JER_YLABEL)
     r_jet = RADII[r_tag]
-    fig.text(0.01, 0.985, ", ".join([pt_text(*pt), CALIBS[calib]["label"], ANGLES[angle]["label"], SAMPLE_TEXT,
-                                     rf"truth jets $|\eta| < {round(1.1 - r_jet, 1):g}$", r"fit: $c_{0}(1 + 2 a_{2} \cos 2\Delta\phi)$"]),
-             ha="left", va="top", fontsize=14)
+    # the info common to all panels only in the first one
+    panel_info(axes[:1], [pt_text(*pt), CALIBS[calib]["label"], ANGLES[angle]["label"], rf"Truth jets $|\eta| < {round(1.1 - r_jet, 1):g}$",
+                          SAMPLE_TEXT, r"Fit: $c_{0}(1 + 2 a_{2} \cos 2\Delta\phi)$"])
     add_header(axes[-1], run, r_jet, None)
-    plt.tight_layout(rect=(0, 0, 1, 0.95))
+    plt.tight_layout()
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
 
@@ -456,7 +471,7 @@ def plot_dphi_grid(fits, mods, r_tag, angle, calib, pt_bin, kind, methods, run, 
     lines = [pt_text(lo, hi), CALIBS[calib]["label"], ANGLES[angle]["label"], SAMPLE_TEXT, SELECTION_TEXT,
              rf"Truth jets $|\eta| < {round(1.1 - r_jet, 1):g}$, matched $\Delta R < 0.75 R$",
              r"Fit: $c_{0}(1 + 2 a_{2} \cos 2\Delta\phi)$"]
-    title = ("JES" if kind == "jes" else "JER") + f" vs angle to the event plane, {pt_text(lo, hi)}"
+    title = ("JES" if kind == "jes" else "JER") + " vs angle to the event plane"
     finish_grid(fig, axes, side, handles, lines, JES_YLABEL if kind == "jes" else JER_YLABEL, title, run, r_jet, dphi_axis, y_range(ys))
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
@@ -490,11 +505,11 @@ def plot_fit_qa(hists, r_tag, angle, calib, methods, n_sigma, run, out_path, sav
         for i, (text, color) in enumerate(texts):
             ax.text(0.96, 0.80 - 0.15 * i, text, transform=ax.transAxes, ha="right", va="top", fontsize=14, color=color)
         ax.legend(loc="upper right", frameon=False, fontsize=14)
-    axes[0].set_ylim(0, y_max * 1.4)
+    axes[0].set_ylim(0, y_max * 1.6)
     axes[0].set_ylabel("Jets [%]", fontsize=18)
-    header = [rf"Run: {run}", rf"$R = {RADII[r_tag]:g}$", CALIBS[calib]["label"], ANGLES[angle]["label"], pt_text(lo, hi), "0–60%"]
-    fig.text(0.99, 0.985, ", ".join(header), ha="right", va="top", fontsize=15)
-    plt.tight_layout(rect=(0, 0, 1, 0.93))
+    panel_info(axes[:1], [CALIBS[calib]["label"], ANGLES[angle]["label"], pt_text(lo, hi), "0–60%"], fontsize=13)
+    add_header(axes[-1], run, RADII[r_tag], None)
+    plt.tight_layout()
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
 
@@ -526,14 +541,15 @@ def plot_a2_vs_cent(mods, r_tag, angle, calib, kind, pt_bins, methods, run, out_
         ax.set_xlabel("Centrality [%]")
         if len(pt_bins) > 1:
             ax.text(0.04, 0.96, pt_text(*pt), transform=ax.transAxes, ha="left", va="top", fontsize=14)
-    axes[0].set_ylim(*y_range(ys, below=0.15, above=0.6))
+    axes[0].set_ylim(*y_range(ys, below=0.15, above=0.9))
     quantity = r"$\mu$" if kind == "jes" else r"$\sigma/\mu$"
     axes[0].set_ylabel(rf"$a_{{2}}$ of {quantity}$(\Delta\phi)$ [%]")
-    legend = axes[0].legend(loc="upper right", frameon=False, fontsize=12, title=pt_text(*pt_bins[0]) if len(pt_bins) == 1 else None, title_fontsize=13)
-    legend._legend_box.align = "left"
-    fig.text(0.01, 0.985, ", ".join([CALIBS[calib]["label"], ANGLES[angle]["label"], SAMPLE_TEXT]), ha="left", va="top", fontsize=15)
+    axes[-1].legend(loc="upper right", frameon=False, fontsize=12)
+    # the info inside the first panel, top left (under its pT label when there are several panels)
+    info = ([pt_text(*pt_bins[0])] if len(pt_bins) == 1 else []) + [CALIBS[calib]["label"], ANGLES[angle]["label"], SAMPLE_TEXT]
+    panel_info(axes[:1], info, first_offset=0 if len(pt_bins) == 1 else 1, fontsize=13)
     add_header(axes[-1], run, RADII[r_tag], None)
-    plt.tight_layout(rect=(0, 0, 1, 0.94))
+    plt.tight_layout()
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
 
@@ -629,19 +645,15 @@ def plot_fake_v2(mods, r_tag, angle, calib, methods, fake_cuts, run, out_path, s
         ax.axhline(0, color="gray", linestyle="--", linewidth=1)
         ax.set_xlim(0, 60)
         ax.set_xlabel("Centrality [%]")
-        cut_text = rf"$p_{{T}}^{{\mathrm{{reco}}}} \geq {cut:g}$ GeV (truth: $p_{{T}}^{{\mathrm{{truth}}}} \geq {cut:g}$ GeV)"
-        if len(fake_cuts) > 1:
-            ax.text(0.04, 0.96, cut_text.replace(" (", "\n("), transform=ax.transAxes, ha="left", va="top", fontsize=13)
-    axes[0].set_ylim(*y_range(ys, below=0.15, above=0.6))
+        cut_text = rf"$p_{{T}}^{{\mathrm{{reco}}}} \geq {cut:g}$ GeV (truth: $\geq {cut:g}$ GeV)"
+        ax.text(0.04, 0.96, cut_text, transform=ax.transAxes, ha="left", va="top", fontsize=13)
+    axes[0].set_ylim(*y_range(ys, below=0.15, above=1.0))
     axes[0].set_ylabel(r"Jet $v_{2}$ w.r.t. $\Psi_{2}$ [%]")
-    legend = axes[0].legend(loc="upper right", frameon=False, fontsize=11, title=cut_text if len(fake_cuts) == 1 else None, title_fontsize=12)
-    legend._legend_box.align = "left"
-    parts = [f"Reco jets $E > 0$, $|\\eta| < {round(1.1 - RADII[r_tag], 1):g}$", CALIBS[calib]["label"], ANGLES[angle]["label"], SAMPLE_TEXT]
-    # one line above a row of panels, two above a single panel
-    header = ", ".join(parts) if len(fake_cuts) > 1 else ", ".join(parts[:2]) + "\n" + ", ".join(parts[2:])
-    fig.text(0.01, 0.985, header, ha="left", va="top", fontsize=14)
+    axes[-1].legend(loc="upper right", frameon=False, fontsize=11)
+    info = [f"Reco jets $E > 0$, $|\\eta| < {round(1.1 - RADII[r_tag], 1):g}$", CALIBS[calib]["label"], ANGLES[angle]["label"], SAMPLE_TEXT]
+    panel_info(axes[:1], info, fontsize=13)
     add_header(axes[-1], run, RADII[r_tag], None)
-    plt.tight_layout(rect=(0, 0, 1, 0.94 if len(fake_cuts) > 1 else 0.91))
+    plt.tight_layout()
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
 
@@ -737,7 +749,7 @@ def plot_match_eff(points, mods, r_tag, angle, pt, methods, run, out_path, save_
         ax.text(0.96, 0.95, cent_label(cent), transform=ax.transAxes, ha="right", va="top", fontsize=15)
     lines = [pt_text(*pt), rf"Truth jets $|\eta| < {round(1.1 - RADII[r_tag], 1):g}$, matched $\Delta R < 0.75 R$", ANGLES[angle]["label"], SAMPLE_TEXT,
              SELECTION_TEXT]
-    finish_grid(fig, axes, side, handles, lines, "Matching efficiency", f"Matching efficiency vs angle to the event plane, {pt_text(*pt)}", run,
+    finish_grid(fig, axes, side, handles, lines, "Matching efficiency", "Matching efficiency vs angle to the event plane", run,
                 RADII[r_tag], dphi_axis, y_range(ys, below=0.6, above=0.5))
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
