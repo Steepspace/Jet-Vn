@@ -1,7 +1,9 @@
 // Clean dijet control sample (tasks/jet-dijet-control.md)
 //
-// Reads only the stored 'iter' jets (the no-flow iternf jets) for R = 0.2 and 0.3, with the event selection of
-// Jet-Anav3 (|z| < 10 cm and MB from the skim, Good Calo-Cent, centrality 0 - 60 %). Per radius and 10 % centrality
+// Reads one stored jet type (jet_type: 'iter' = flow-modulated UE subtraction, the default, or 'iternf' = no flow; trees
+// from f4a_bkgsub 11-26-26 on, which store both; in older trees 'iter' held the iternf jets) for R = 0.2 and 0.3, with
+// the event selection of Jet-Anav3 (|z| < 10 cm and MB from the skim, Good Calo-Cent, centrality 0 - 60 %); for 'iter'
+// the flow-failure events (is_flow_failure_iter) are skipped, as in Jet-V2. Per radius and 10 % centrality
 // class and raw pT_lead class it fills TH2s of the subleading raw pT (and of x_J) vs delta phi, so that the subleading
 // pT, x_J and delta phi cuts can be scanned offline.
 //
@@ -10,7 +12,7 @@
 // sample and for the inclusive comparison (leading jet raw pT >= pt_sub_min, no dijet requirement), and the raw pT x
 // centrality of every jet, in dijet events and in all events.
 //
-// With a timing correction file (files/calib/timing_dijet_fit_iternf.csv, written by plot_jet_dijet_timing.py
+// With a timing correction file (files/calib/timing_dijet_fit_<jet_type>.csv, written by plot_jet_dijet_timing.py
 // --write-calib) it also fills, for the dijet and the inclusive sample, the same grid of the corrected time
 // t - t0 - f(clamp(x, x_lo, x_hi)), f a quartic per radius and centrality range (h2LeadTimeOHCalFrac_*_corr). The same
 // f (fitted to the dijet sample) is applied to both. With the file it also fills, per 20 % class, the corrected time
@@ -87,6 +89,15 @@ class JetDijet
   // Leading jet timing correction (dijet and inclusive): CSV with columns radius, cent_lo, cent_hi, x_lo, x_hi, c0 ... c4
   // (f = sum_i c_i x^i, x clamped to [x_lo, x_hi]); "none" or empty: no correction
   void set_timing_corr_file(std::string file) { m_timing_corr_file = std::move(file); }
+  // Stored jet type: "iter" (flow-modulated UE subtraction) or "iternf" (no flow)
+  void set_jet_type(const std::string &type)
+  {
+    if (type != "iter" && type != "iternf")
+    {
+      throw std::runtime_error(std::format("Unknown jet type '{}' (iter or iternf)", type));
+    }
+    m_jet_type = type;
+  }
 
  private:
   // Centrality: the selection of Jet-Anav3 (centrality <= 59.5) and 10 % classes [lo, hi), the last one closed
@@ -207,6 +218,7 @@ class JetDijet
     double mbd_charge_south{0};
     double mbd_charge_north{0};
     float t0{0};
+    bool is_flow_failure{false};
     std::array<JetData, m_n_radii> jets;
   };
 
@@ -248,6 +260,7 @@ class JetDijet
     ENTRIES,
     CALOCENT,
     CENT,
+    NO_FLOW_FAIL,  // iter: no flow failure; iternf: every event of CENT
     LEAD_R02,
     DIJET_R02,
     LEAD_R03,
@@ -265,6 +278,7 @@ class JetDijet
   double m_sigma_cut{3.5};
   std::array<double, m_n_radii> m_pt_sub_min{14.25, 21.5}; /*GeV, raw*/
   std::string m_timing_corr_file{"none"};
+  std::string m_jet_type{"iter"};
 
   // Timing correction f(x) per radius and timing class (see set_timing_corr_file)
   static constexpr size_t m_n_timing_coef = 5;
@@ -536,17 +550,22 @@ void JetDijet::setup_chain()
   enable("mbd_charge_north", &ed.mbd_charge_north);
   enable("t0", &ed.t0);
 
-  // the stored 'iter' jets are the no-flow (iternf) jets
+  if (m_jet_type == "iter")
+  {
+    enable("is_flow_failure_iter", &ed.is_flow_failure);
+  }
+
+  const std::string &jt = m_jet_type;
   for (size_t ir = 0; ir < m_n_radii; ++ir)
   {
     const char *r = m_radius_tag[ir];
     JetData &jd = ed.jets[ir];
-    enable(std::format("pt_iter_{}", r), &jd.pt);
-    enable(std::format("e_iter_{}", r), &jd.e);
-    enable(std::format("phi_iter_{}", r), &jd.phi);
-    enable(std::format("eta_iter_{}", r), &jd.eta);
-    enable(std::format("t_iter_{}", r), &jd.t);
-    enable(std::format("ohcal_frac_iter_{}", r), &jd.ohcal_frac);
+    enable(std::format("pt_{}_{}", jt, r), &jd.pt);
+    enable(std::format("e_{}_{}", jt, r), &jd.e);
+    enable(std::format("phi_{}_{}", jt, r), &jd.phi);
+    enable(std::format("eta_{}_{}", jt, r), &jd.eta);
+    enable(std::format("t_{}_{}", jt, r), &jd.t);
+    enable(std::format("ohcal_frac_{}_{}", jt, r), &jd.ohcal_frac);
   }
 }
 
@@ -566,9 +585,9 @@ void JetDijet::init_hists()
     xj_edges[static_cast<size_t>(i)] = static_cast<double>(i) / m_bins_xj;
   }
 
-  m_hEvent = book<TH1D>("hEvent", "Events; ; Events", N_EVENT_BINS, 0, N_EVENT_BINS);
+  m_hEvent = book<TH1D>("hEvent", std::format("Events ({} jets); ; Events", m_jet_type).c_str(), N_EVENT_BINS, 0, N_EVENT_BINS);
   const std::array<std::string, N_EVENT_BINS> labels = {
-      "|z| < 10 cm and MB", "Good Calo-Cent", "Centrality 0-60%",
+      "|z| < 10 cm and MB", "Good Calo-Cent", "Centrality 0-60%", "No Flow Failure",
       "Leading Jet R=0.2", "Dijet R=0.2", "Leading Jet R=0.3", "Dijet R=0.3"};
   for (size_t i = 0; i < labels.size(); ++i)
   {
@@ -1061,6 +1080,11 @@ void JetDijet::process_events()
       continue;
     }
     m_hEvent->Fill(CENT);
+    if (m_event_data.is_flow_failure)  // stays false for iternf (branch not read)
+    {
+      continue;
+    }
+    m_hEvent->Fill(NO_FLOW_FAIL);
     m_hCentrality->Fill(cent);
 
     for (size_t ir = 0; ir < m_n_radii; ++ir)
@@ -1086,8 +1110,9 @@ void JetDijet::save_results() const
   }
   output_file->Close();
 
-  std::cout << std::format("Events: {:.0f} entries, {:.0f} Good Calo-Cent, {:.0f} selected\n",
-                           m_hEvent->GetBinContent(ENTRIES + 1), m_hEvent->GetBinContent(CALOCENT + 1), m_hEvent->GetBinContent(CENT + 1));
+  std::cout << std::format("Events: {:.0f} entries, {:.0f} Good Calo-Cent, {:.0f} centrality 0-60%, {:.0f} selected (no flow failure, {} jets)\n",
+                           m_hEvent->GetBinContent(ENTRIES + 1), m_hEvent->GetBinContent(CALOCENT + 1), m_hEvent->GetBinContent(CENT + 1),
+                           m_hEvent->GetBinContent(NO_FLOW_FAIL + 1), m_jet_type);
   std::cout << std::format("Results saved to: {}", output_filename) << std::endl;
 }
 
@@ -1099,9 +1124,9 @@ int main(int argc, const char *const argv[])
   gROOT->SetBatch(true);
   TH1::AddDirectory(false);
 
-  if (argc < 3 || argc > 10)
+  if (argc < 3 || argc > 11)
   {
-    std::cout << "Usage: " << argv[0] << " input_file calo_mbd_file [events] [output_directory] [jet_pt_raw_min] [sigma_cut] [pt_sub_min_r02] [pt_sub_min_r03] [timing_corr_file]" << std::endl;
+    std::cout << "Usage: " << argv[0] << " input_file calo_mbd_file [events] [output_directory] [jet_pt_raw_min] [sigma_cut] [pt_sub_min_r02] [pt_sub_min_r03] [timing_corr_file] [jet_type=iter|iternf]" << std::endl;
     return 1;
   }
 
@@ -1115,6 +1140,7 @@ int main(int argc, const char *const argv[])
   const double pt_sub_min_r02 = (argc >= ctr + 1) ? std::stod(argv[ctr++]) : 14.25;
   const double pt_sub_min_r03 = (argc >= ctr + 1) ? std::stod(argv[ctr++]) : 21.5;
   const std::string timing_corr_file = (argc >= ctr + 1) ? argv[ctr++] : "none";
+  const std::string jet_type = (argc >= ctr + 1) ? argv[ctr++] : "iter";
 
   std::cout << std::format("{:#<20}\n", "");
   std::cout << std::format("Run Params\n");
@@ -1126,6 +1152,7 @@ int main(int argc, const char *const argv[])
   std::cout << std::format("Sigma Cut: {:.2f}\n", sigma_cut);
   std::cout << std::format("Dijet pT_sub Min: R = 0.2: {} GeV, R = 0.3: {} GeV (raw; delta phi > 7pi/8)\n", pt_sub_min_r02, pt_sub_min_r03);
   std::cout << std::format("Timing Correction File: {}\n", timing_corr_file);
+  std::cout << std::format("Jet Type: {}\n", jet_type);
   std::cout << std::format("{:#<20}\n", "");
 
   try
@@ -1135,6 +1162,7 @@ int main(int argc, const char *const argv[])
     analysis.set_sigma_cut(sigma_cut);
     analysis.set_pt_sub_min(pt_sub_min_r02, pt_sub_min_r03);
     analysis.set_timing_corr_file(timing_corr_file);
+    analysis.set_jet_type(jet_type);
     analysis.run();
   }
   catch (const std::exception &e)

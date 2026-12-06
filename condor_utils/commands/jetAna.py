@@ -119,6 +119,7 @@ def run_jet_jobs(args, version):
         init_log['Sigma Cut'] = args.sigma_cut
         init_log['Dijet pT_sub Min'] = f"R = 0.2: {args.pt_sub_min_r02} GeV, R = 0.3: {args.pt_sub_min_r03} GeV (raw)"
         init_log['Timing Correction File'] = Path(args.timing_corr_file).resolve() if args.timing_corr_file else "Not Provided (no corrected timing hists)"
+        init_log['Jet Type'] = args.jet_type
     elif version == "jetV2":
         # no jet pT cut in the binary: every stored jet (calibrated pT >= 10 GeV in the trees) is filled
         del init_log['Jet pT Min']
@@ -245,7 +246,7 @@ def run_jet_jobs(args, version):
     elif version == "jetDijet":
         # the timing correction file is read in place by the jobs: pass its absolute path
         timing_corr = str(Path(args.timing_corr_file).resolve()) if args.timing_corr_file else "none"
-        arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.jet_pt_raw_min} {args.sigma_cut} {args.pt_sub_min_r02} {args.pt_sub_min_r03} {timing_corr}"
+        arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.jet_pt_raw_min} {args.sigma_cut} {args.pt_sub_min_r02} {args.pt_sub_min_r03} {timing_corr} {args.jet_type}"
         queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
     elif version == "jetV2":
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.sigma_cut}"
@@ -304,7 +305,7 @@ def setup_jetAna_subparsers(subparsers):
     jetAnav3.add_argument('--timing-lines-file', type=str, default=None, help='Leading jet timing correction: per-run lines a_run, b_run (per_run_lines_r03_iternf.csv of plot_jet_iternf_timing.py). (Optional)')
     jetAnav3.set_defaults(func=jetAnav3_jobs)
 
-    jetDijet = subparsers.add_parser('jetDijet', help='jetDijet condor jobs (clean dijet control sample, iternf R = 0.2 / 0.3).')
+    jetDijet = subparsers.add_parser('jetDijet', help='jetDijet condor jobs (clean dijet control sample, iter or iternf R = 0.2 / 0.3).')
     add_common_args(jetDijet, "Dijet")
     add_build_args(jetDijet)
     jetDijet.add_argument('-i2', '--calo-mbd-list', '--event-qa-list', dest='calo_mbd_list', type=str, required=True, help='List of Calo-MBD / Event QA files.')
@@ -312,7 +313,8 @@ def setup_jetAna_subparsers(subparsers):
     jetDijet.add_argument('--sigma-cut', type=float, default=3.5, help='Calo-MBD consistency cut in sigma. Default: 3.5')
     jetDijet.add_argument('--pt-sub-min-r02', type=float, default=14.25, help='Dijet selection of the timing and jet pT hists, R = 0.2: raw pT_sub >= this (the 0-20%% cut of the purity scan). Default: 14.25 [GeV]')
     jetDijet.add_argument('--pt-sub-min-r03', type=float, default=21.5, help='Dijet selection of the timing and jet pT hists, R = 0.3: raw pT_sub >= this (the 0-20%% cut of the purity scan). Default: 21.5 [GeV]')
-    jetDijet.add_argument('--timing-corr-file', type=str, default=None, help='Leading jet timing correction: f(x) per radius and centrality range, fitted to the dijet sample (files/calib/timing_dijet_fit_iternf.csv, from plot_jet_dijet_timing.py --write-calib). Fills the h2LeadTimeOHCalFrac_<r>_<dijet|incl>_*_corr hists and the corrected time vs pT hists h2LeadTimeCorrPt_<r>_<dijet|lead>_* and h2JetTimeCorrPt_<r>_<dijet|all>_*. (Optional)')
+    jetDijet.add_argument('--timing-corr-file', type=str, default=None, help='Leading jet timing correction: f(x) per radius and centrality range, fitted to the dijet sample (files/calib/timing_dijet_fit_<jet type>.csv, from plot_jet_dijet_timing.py --write-calib). Fills the h2LeadTimeOHCalFrac_<r>_<dijet|incl>_*_corr hists and the corrected time vs pT hists h2LeadTimeCorrPt_<r>_<dijet|lead>_* and h2JetTimeCorrPt_<r>_<dijet|all>_*. (Optional)')
+    jetDijet.add_argument('--jet-type', choices=['iter', 'iternf'], default='iter', help="Stored jet type: iter (flow-modulated UE subtraction; flow-failure events skipped) or iternf (no flow). Trees from f4a_bkgsub 11-26-26 on store both; in older trees 'iter' is the iternf jets. Default: iter")
     jetDijet.set_defaults(func=jetDijet_jobs)
 
     jetV2 = subparsers.add_parser('jetV2', help='jetV2 condor jobs (jet v2 scalar product with the sEPD, iter / iternf R = 0.2 / 0.3; tasks/jet-v2-sp.md).')
