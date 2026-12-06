@@ -1638,22 +1638,24 @@ def run_ranges(runs, sel, max_gap=3):
 
 
 def plot_t0_dists(dists, runs, info, output_path, save_pdf=False):
-    """M3: pooled MBD t0 distributions (unit area): dists [(label, values, edges, color)], info the selection text."""
+    """M3: pooled MBD t0 distributions (counts per bin): dists [(label, values, edges, color)], info the selection
+    text."""
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(10, 7))
     for lab, h, e, color in dists:
         c = centers(e)
         m, _ = hist_mean_rms(h, e)
         fr = "/".join(f"{100 * h[(c >= lo) & (c < hi)].sum() / h.sum():.1f}" for _, _, lo, hi, _ in T0_WINDOWS)
-        gap_steps(ax, h / (h.sum() * np.diff(e)), e, color=color, linewidth=1.8,
+        gap_steps(ax, h, e, color=color, linewidth=1.8,
                   label=rf"{lab}: early/main/late {fr}%, $\mu$ = {m:+.2f} ns")
     for x in (-T0_MAIN, T0_MAIN):
         ax.axvline(x, color="gray", linestyle=":", linewidth=1)
     ax.set_yscale("log")
-    ax.set_ylim(1e-4, 30)
+    hmax = max(h.max() for _, h, _, _ in dists)
+    ax.set_ylim(hmax * 1e-5, hmax * 50)                           # the old unit-area range, scaled to the peak
     ax.set_xlim(-10, 10)
     ax.set_xlabel(r"MBD $t_{0}$ [ns]")
-    ax.set_ylabel(r"$\frac{1}{N}\frac{dN}{dt_{0}}$ [ns$^{-1}$]")
+    ax.set_ylabel(f"Events / {np.diff(dists[0][2])[0] * 1000:g} ps")
     ax.legend(loc="upper left", fontsize=15, frameon=True, facecolor="white", framealpha=0.9, edgecolor="none")
     ax.text(0.97, 0.76, f"{info}\n" + rf"main bunch: $|t_{{0}}| < {T0_MAIN:g}$ ns",
             transform=ax.transAxes, ha="right", va="top", fontsize=15)
@@ -1665,35 +1667,40 @@ def plot_t0_dists(dists, runs, info, output_path, save_pdf=False):
 
 
 def plot_t0_outliers(title, panels, output_path, save_pdf=False, info=MB_T0_INFO):
-    """M4: outlier runs of the MBD t0 main peak. Per panel, one run's t0 distribution (unit area) with its fitted peaks
+    """M4: outlier runs of the MBD t0 main peak. Per panel, one run's t0 distribution (counts per bin) with its fitted peaks
     (dotted lines at the fitted positions, colored Gaussians) and a gray line at t0 = 0 to see the shift.
-    panels: [(run, values, edges, fit dict, text)]. info: the hT0Corrected selection text."""
+    panels: [(run, values, edges, fit dict, text)]. title: a short line (it goes in the lower left of the first panel,
+    with info and the fit notes). info: the hT0Corrected selection text."""
     hep.style.use("ATLAS")
     nc = len(panels)
-    fig, axes = plt.subplots(1, nc, figsize=(6.4 * nc, 6), sharey=True, squeeze=False, gridspec_kw={"wspace": 0.05})
+    lpad = 1.35                                                   # inches left of the first panel, for the y label
+    fig, axes = plt.subplots(1, nc, figsize=(6.4 * nc + lpad, 6), sharey=True, squeeze=False,
+                             gridspec_kw={"wspace": 0.05})
     for ax, (run, h, e, fit, text) in zip(axes[0], panels):
-        N, bw = h.sum(), np.diff(e)
-        gap_steps(ax, h / (N * bw), e, color="black", linewidth=1.6, label=f"Run {run}")
+        gap_steps(ax, h, e, color="black", linewidth=1.6)
         ax.axvline(0, color="gray", linestyle="--", linewidth=1.3)
         for key, _, _, _, color in T0_WINDOWS:
             if np.isfinite(fit[f"{key}_mu"]):
                 mu, sg = fit[f"{key}_mu"], fit[f"{key}_sigma"]
                 ax.axvline(mu, color="black", linestyle=":", linewidth=1.2)
                 xs = np.linspace(mu - 2 * sg, mu + 2 * sg, 100)
-                ax.plot(xs, fit[f"{key}_amp"] * np.exp(-0.5 * ((xs - mu) / sg) ** 2) / (N * bw[0]), "-",
+                ax.plot(xs, fit[f"{key}_amp"] * np.exp(-0.5 * ((xs - mu) / sg) ** 2), "-",
                         color=color if color != "black" else "#ff7f00", linewidth=1.8)
         ax.text(0.03, 0.97, text, transform=ax.transAxes, ha="left", va="top", fontsize=14,
                 zorder=5, bbox=dict(facecolor="white", alpha=0.85, edgecolor="none", pad=2))
-        ax.legend(loc="lower center", fontsize=14, frameon=False)
         ax.set_yscale("log")
-        ax.set_ylim(1e-6, 3000)                                   # room below the distributions for the legend
         ax.set_xlim(-10, 10)
         ax.set_xticks([-7.5, -5, -2.5, 0, 2.5, 5, 7.5])            # no clash of the edge labels between the panels
         ax.set_xlabel(r"MBD $t_{0}$ [ns]")
-    axes[0, 0].set_ylabel(r"$\frac{1}{N}\frac{dN}{dt_{0}}$ [ns$^{-1}$]")
-    axes[0, 0].text(0.0, 1.02, f"{title}\n{info}; " + rf"Gaussian fits within $\pm${T0_PEAK_HALF:g} ns of each peak "
-                    r"(dashed gray: $t_{0}$ = 0); $\Delta\mu$: satellite $-$ main-peak $\mu$", transform=axes[0, 0].transAxes, ha="left", va="bottom", fontsize=15)
-    plt.subplots_adjust(left=0.07 if nc > 1 else 0.14, right=0.98, bottom=0.13, top=0.88)
+    hmax = max(p[1].max() for p in panels)
+    axes[0, 0].set_ylim(hmax * 2.5e-7, hmax * 7.5e3)              # room above for the run box, below for the notes
+    axes[0, 0].set_ylabel(f"Events / {np.diff(panels[0][2])[0] * 1000:g} ps")
+    axes[0, 0].text(0.03, 0.03, f"{title}\n{info}\n" + rf"Gaussian fits within $\pm${T0_PEAK_HALF:g} ns of each peak"
+                    "\n" r"dashed gray: $t_{0}$ = 0" "\n" r"$\Delta\mu$: satellite $-$ main-peak $\mu$",
+                    transform=axes[0, 0].transAxes, ha="left", va="bottom", fontsize=13, zorder=5,
+                    bbox=dict(facecolor="white", alpha=0.85, edgecolor="none", pad=2))
+    W = fig.get_figwidth()
+    plt.subplots_adjust(left=lpad / W, right=1 - 0.15 / W, bottom=0.13, top=0.97)
     save_fig(fig, output_path, save_pdf)
     plt.close(fig)
 
@@ -1873,7 +1880,7 @@ def mbd_t0_checks(t0_qa, loaded, runs, src, lumi, lines, tj, mdir, args):
                     rf"late: $\Delta\mu$ = {sp('late')} ({100 * fit['late_frac']:.0f}% of events)")
             panels.append((runs[i], t0_qa[runs[i]][0], t0_qa[runs[i]][1], fit, text))
         print("MBD t0: M4 shows the worst outliers " + ", ".join(f"{runs[i]} ({m[i]:+.3f} ns)" for i in order))
-        plot_t0_outliers(rf"Largest main-peak shifts of the {out.sum()} outlier runs ($|\mu| > {T0_MAIN_CUT:g}$ ns)", panels,
+        plot_t0_outliers(rf"Outliers ($|\mu| > {T0_MAIN_CUT:g}$ ns): {out.sum()} of {len(runs)} runs", panels,
                          mdir / "M4_t0_outliers.png", args.save_pdf)
 
     # M5: the main-peak position per run, with the cut and the outliers it flags

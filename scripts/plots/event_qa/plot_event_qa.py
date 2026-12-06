@@ -217,7 +217,7 @@ def mbd_t0_checks(t0_qa, runs, lumi, mdir, args):
                     rf"late: $\Delta\mu$ = {sp('late')} ({100 * fit['late_frac']:.0f}% of events)")
             panels.append((runs[i], t0_qa[runs[i]][0], t0_qa[runs[i]][1], fit, text))
         print("MBD t0: M4 shows the worst outliers " + ", ".join(f"{runs[i]} ({m[i]:+.3f} ns)" for i in order))
-        plot_t0_outliers(rf"Largest main-peak shifts of the {out.sum()} outlier runs ($|\mu| > {cut:g}$ ns)", panels,
+        plot_t0_outliers(rf"Outliers ($|\mu| > {cut:g}$ ns): {out.sum()} of {len(runs)} runs", panels,
                          mdir / "M4_t0_outliers.png", args.save_pdf, info=info)
 
     # M5: the main-peak position per run, with the cut and the outliers it flags
@@ -232,7 +232,7 @@ def mbd_t0_checks(t0_qa, runs, lumi, mdir, args):
 def main():
     parser = argparse.ArgumentParser(description="Run-by-run Event QA plots: MBD t0 peaks and outlier runs.")
     parser.add_argument("-f", "--file", type=Path,
-                        default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/11-26-26/test.list"),
+                        default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-01-26/test.list"),
                         help="List of Event QA merged ROOT files named <run>.root (default: %(default)s)")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/event_qa"),
                         help="Output directory; each check writes to its own subdirectory (default: %(default)s)")
