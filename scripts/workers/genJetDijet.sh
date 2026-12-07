@@ -28,6 +28,8 @@ pt_sub_min_r03=${8:-21.5}
 timing_corr_file=${9:-none}
 # stored jet type: iter (flow) or iternf
 jet_type=${10:-iter}
+# iter: skip events with |calo_v2_iter| >= this (<= 0: no cut)
+calo_v2_max=${11:-0.48}
 
 # extract runnumber from file name
 file=$(basename "$input")
@@ -84,7 +86,7 @@ printenv
 mkdir -p "$run"
 
 echo "Starting Jet-Dijet binary at $(date) on $(hostname)"
-$jetAna_bin "$input_file" "$input_calo_mbd_file" 0 "$run" "$jet_pt_raw_min" "$sigma_cut" "$pt_sub_min_r02" "$pt_sub_min_r03" "$timing_corr_file" "$jet_type"
+$jetAna_bin "$input_file" "$input_calo_mbd_file" 0 "$run" "$jet_pt_raw_min" "$sigma_cut" "$pt_sub_min_r02" "$pt_sub_min_r03" "$timing_corr_file" "$jet_type" "$calo_v2_max"
 
 bin_exit=$?
 if [ $bin_exit -ne 0 ]; then
