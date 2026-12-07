@@ -6,6 +6,12 @@ iternf productions up to 11-19-26 are in tasks/jet-dijet-timing.md. The jet type
 (productions before 12-06-26: iternf). The C5 / C6 OHCal fraction templates are iternf MC, so they are made for iternf
 productions only.
 
+calo_v2/ (iter productions with the calo v2 diagnostics, 12-06-26-v2 on): V1_calo_v2_cent: calo_v2_iter vs centrality
+(h2CaloV2Cent, every event without flow failure, before the |calo v2| cut) and the fraction of events at |v2| >= the cut
+per 1% centrality bin; V2_calo_v2_leadpt_<r>: per 20% class, calo_v2_iter vs the leading-jet raw pT
+(h2CaloV2LeadPt_<r>_cent_<c>) and the fraction of events at |v2| >= the cut vs the leading-jet raw pT;
+calo_v2_cut_<r>.csv: events and cut fraction per 20% class and leading-jet pT range.
+
 Jet-Dijet.C applies one pT_sub cut per radius (the 0-20% cut of the purity scan, R = 0.2: 14.25 GeV, R = 0.3: 21.5 GeV,
 raw, delta phi > 7pi/8) to every centrality class and fills, per radius:
 - h2LeadTimeOHCalFrac_<r>_<dijet|incl>_cent_<c>_ptlead_<a>_<b>: leading jet t - MBD t0 vs OHCal fraction x, for the
@@ -110,8 +116,12 @@ from plot_jet_noflow_compare import parse_list_file, load_luminosity
 from plot_jet_iternf_timing import StageTimer, add_header
 from plot_jet_dijet_control import RADII, JET_PT_MIN, cent_label
 
-CACHE_VERSION = 9                                          # 2: leading-jet raw pT per selection (11-11-26 on); 3: t vs x per (class, pT_lead) bin; 4: corrected dijet t (11-12-26 on); 5: grid classes from the hist names; 6: corrected t vs pT (11-12-26-v2 on); 7: sums per X2_runs2 run group, uncorrected lead t vs pT; 8: x vs corrected t per raw pT class (after 11-19-26); 9: jet type in the layout
+CACHE_VERSION = 10                                          # 2: leading-jet raw pT per selection (11-11-26 on); 3: t vs x per (class, pT_lead) bin; 4: corrected dijet t (11-12-26 on); 5: grid classes from the hist names; 6: corrected t vs pT (11-12-26-v2 on); 7: sums per X2_runs2 run group, uncorrected lead t vs pT; 8: x vs corrected t per raw pT class (after 11-19-26); 9: jet type in the layout; 10: calo v2 hists and cut
 
+# Jet type label of the plots: set in main from the production (hEvent title); the default is the jet type of the
+# productions up to 11-19-26
+JET_LABELS = {"iter": "Iterative Flow", "iternf": "Iterative No Flow"}
+JET_LABEL = JET_LABELS["iternf"]
 SELS = ("dijet", "incl")                                   # timing hists: dijet sample, inclusive comparison
 SEL_LABEL = {"dijet": "Dijet", "incl": "Inclusive"}
 CLASSES20 = ((0, 20), (20, 40), (40, 60))
@@ -176,8 +186,14 @@ def read_layout(path):
         # jet type from the hEvent title, "Events (<type> jets)" (12-06-26 on); older productions read iternf jets
         m_jt = re.search(r"\((\w+) jets\)", f["hEvent"].title or "")
         jet_type = m_jt.group(1) if m_jt else "iternf"
+        # the |calo v2| cut of iter productions (12-06-26-v2 on), from the hEvent bin label "|v_{2}^{calo}| < X"
+        calo_v2_max = None
+        for lab in f["hEvent"].axis().labels() or []:
+            m_v2 = re.search(r"v_\{2\}\^\{calo\}\| < ([\d.]+)", lab)
+            if m_v2:
+                calo_v2_max = float(m_v2.group(1))
         hp = f["h2JetPtCent_r02_all"]
-        layout = {"jet_type": jet_type,
+        layout = {"jet_type": jet_type, "calo_v2_max": calo_v2_max,
                   "lead_edges": {r: sorted(v) for r, v in lead.items()},
                   "cent_classes": sorted(classes),
                   "x_edges": h.axis(0).edges(),
@@ -202,6 +218,10 @@ def read_layout(path):
             h = f[txpt_name(r, tag, CLASSES20[0], *v["classes"][0])]
             v["x_edges"], v["t_edges"] = h.axis(0).edges(), h.axis(1).edges()
         layout["txpt"] = txpt
+        if "h2CaloV2Cent" in f:                                         # iter, 12-06-26-v2 on
+            h = f["h2CaloV2Cent"]
+            hl = f[f"h2CaloV2LeadPt_r02_cent_{CLASSES20[0][0]}_{CLASSES20[0][1]}"]
+            layout["v2"] = {"cent_edges": h.axis(0).edges(), "v2_edges": h.axis(1).edges(), "pt_edges": hl.axis(0).edges()}
     return layout
 
 
@@ -214,7 +234,8 @@ def load_run(task):
     """Per run: the x projection (all t, flow included) of every timing hist as (cent, pT_lead, x) per (radius,
     selection), the x under/overflow per (radius, selection), the jet pT x centrality hists and the status hists."""
     run, path, layout = task
-    d = {"grid": {}, "xflow": {}, "jetpt": {}, "status": {}, "leadpt": {}, "tx": {}, "tx_corr": {}, "tpt": {}, "txpt": {}}
+    d = {"grid": {}, "xflow": {}, "jetpt": {}, "status": {}, "leadpt": {}, "tx": {}, "tx_corr": {}, "tpt": {}, "txpt": {},
+         "v2": {}}
     try:
         with uproot.open(path) as f:
             for r in RADII:
@@ -261,6 +282,11 @@ def load_run(task):
                 names = [[txpt_name(r, tag, c, lo, hi) for c in CLASSES20] for lo, hi in v["classes"]]
                 if all(n in f for row in names for n in row):
                     d["txpt"][(r, tag)] = np.stack([sum(f[n].values(flow=True) for n in row) for row in names]).astype(np.float32)
+            # calo v2 diagnostics (iter, 12-06-26-v2 on), with flow: "cent" (cent + 2, v2 + 2); r: (class, pT + 2, v2 + 2)
+            if "v2" in layout:
+                d["v2"]["cent"] = f["h2CaloV2Cent"].values(flow=True)
+                for r in RADII:
+                    d["v2"][r] = np.stack([f[f"h2CaloV2LeadPt_{r}_cent_{lo}_{hi}"].values(flow=True) for lo, hi in CLASSES20])
     except (KeyError, OSError) as e:
         print(f"Warning: run {run}: {e}, skipping")
         return run, None
@@ -287,6 +313,7 @@ def load_inputs(tasks, lumi_files, n_jobs, run_split):
     n_corr = 0                                                          # runs with the corrected dijet timing hists
     tpt, n_tpt = {}, {}                                                 # corrected t vs pT, and the runs that have it
     txpt, n_txpt = {}, {}                                               # x vs corrected t per pT class, and the runs that have it
+    v2 = {}                                                             # calo v2 diagnostics
     grp = {"tx": {}, "tx_corr": {}, "tpt": {}}                          # per run group
     jobs = [(r, p, layout) for r, p in tasks]
     for run, d in (ex.map(load_run, jobs, chunksize=8) if ex else map(load_run, jobs)):
@@ -318,6 +345,8 @@ def load_inputs(tasks, lumi_files, n_jobs, run_split):
         for k, v in d["txpt"].items():
             txpt[k] = txpt.get(k, 0) + v.astype(np.float64)
             n_txpt[k] = n_txpt.get(k, 0) + 1
+        for k, v in d["v2"].items():
+            v2[k] = v2.get(k, 0) + v.astype(np.float64)
     if ex:
         ex.shutdown()
     order = np.argsort(runs)
@@ -337,7 +366,7 @@ def load_inputs(tasks, lumi_files, n_jobs, run_split):
             "txpt": {k: v for k, v in txpt.items() if n_txpt[k] == len(runs)}, "layout": layout, "lumi": lumi,
             "grp": {"tx": grp["tx"], "tx_corr": grp["tx_corr"] if n_corr == len(runs) else {},
                     "tpt": {(k, g): v for (k, g), v in grp["tpt"].items() if n_tpt[k] == len(runs)}},
-            "run_split": run_split}
+            "run_split": run_split, "v2": v2}
 
 
 # Helpers
@@ -451,7 +480,7 @@ def plot_p1(inputs, r_tag, cut, runs, lumi, out_dir, save_pdf=False):
     lines = [r"$\bf{Leading\ jet,\ 0\text{–}60\%}$".replace(r"\text{–}", "-"),
              rf"Inclusive: raw $p_{{T,\mathrm{{lead}}}} \geq {cut:g}$ GeV",
              rf"Dijet: $\Delta\phi > 7\pi/8$, raw $p_{{T,\mathrm{{sub}}}} \geq {cut:g}$ GeV",
-             r"$|z| < 10$ cm & MB, Good Calo-Cent, Iterative No Flow",
+             r"$|z| < 10$ cm & MB, Good Calo-Cent, " + JET_LABEL,
              rf"Jets: $|\eta| < {RADII[r_tag]['eta_max']:g}$, Energy > 0, raw $p_{{T}} \geq {JET_PT_MIN}$ GeV"]
     t = ax.text(0.97, 0.96, "\n".join(lines), transform=ax.transAxes, ha="right", va="top", fontsize=18, linespacing=1.3)
     leg = ax.legend(loc="upper right", bbox_to_anchor=(0.985, axes_bottom(fig, ax, t) - 0.01), fontsize=18, frameon=False)
@@ -525,7 +554,7 @@ def fit_eval(fit, x):
 def sel_lines(r_tag, cut, sel):
     return [rf"$\Delta\phi > 7\pi/8$, raw $p_{{T,\mathrm{{sub}}}} \geq {cut:g}$ GeV" if sel == "dijet"
             else rf"Leading jet raw $p_{{T}} \geq {cut:g}$ GeV",
-            r"$|z| < 10$ cm & MB, Good Calo-Cent, Iterative No Flow",
+            r"$|z| < 10$ cm & MB, Good Calo-Cent, " + JET_LABEL,
             rf"Jets: $|\eta| < {RADII[r_tag]['eta_max']:g}$, Energy > 0, raw $p_{{T}} \geq {JET_PT_MIN}$ GeV"]
 
 
@@ -1230,7 +1259,7 @@ def plot_cut_x_highpt(inputs, r_tag, fit, runs, lumi, out_dir, pt_lo, pt_hi=None
     lines = [rf"$\bf{{Leading\ jets,\ raw\ p_{{T}}{head_rng}}}$",
              "0–60%" + (f", {n_c1 - tot:.0f} more jets in range not leading (not shown)"
                         if n_c1 is not None and n_c1 > tot else ""),
-             r"$|z| < 10$ cm & MB, Good Calo-Cent", "Iterative No Flow",
+             r"$|z| < 10$ cm & MB, Good Calo-Cent", JET_LABEL,
              rf"Jets: $|\eta| < {RADII[r_tag]['eta_max']:g}$, $E > 0$, raw $p_{{T}} \geq {JET_PT_MIN}$ GeV",
              rf"Window: $\mu \pm {nsig}\sigma$ = [{lo_t:+.2f}, {hi_t:+.2f}] ns"]
     if len(per_bin) > 1:
@@ -2390,7 +2419,7 @@ def x_sel_text(X):
         "incl": ["Inclusive", rf"Leading jet raw $p_{{T}} \geq {X.cut:g}$ GeV", "No dijet requirement"],
         "dijet": ["Dijet", rf"$\Delta\phi > 7\pi/8$", rf"Raw $p_{{T,\mathrm{{sub}}}} \geq {X.cut:g}$ GeV"],
     }
-    common = [r"$|z| < 10$ cm & MB", "Good Calo-Cent, Iterative No Flow",
+    common = [r"$|z| < 10$ cm & MB", "Good Calo-Cent, " + JET_LABEL,
               rf"Jets: $|\eta| < {r_info['eta_max']:g}$, Energy > 0", rf"raw $p_{{T}} \geq {JET_PT_MIN}$ GeV"]
     return sel_text, common
 
@@ -2520,6 +2549,138 @@ def x_moment_rows(X, gi, glabels):
     return rows
 
 
+# V1 / V2: calo v2 diagnostics (iter)
+# ---------------------------------------------------------------------------------------------------------------------
+
+V2_PT_EDGES = (7, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300)  # [GeV] leading-jet raw pT ranges of the V2 cut fraction
+V2_YLIM = (-1, 1.75)                                              # v2 axis of the 2D plots: the text sits above v2 = 1
+
+
+def v2_cut_mask(edges, v2_max):
+    """For the v2 axis with flow (len(edges) + 1 bins): True for bins at |v2| >= v2_max, under/overflow included. The cut
+    falls on a bin edge for the 0.01 bins."""
+    c = 0.5 * (edges[:-1] + edges[1:])
+    return np.concatenate([[True], np.abs(c) >= v2_max, [True]])
+
+
+def plot_v1(inputs, runs, lumi, out_dir, save_pdf=False):
+    """calo_v2_iter vs centrality (every event without flow failure, before the cut) and the cut fraction per 1% bin."""
+    L, v2_max = inputs["layout"]["v2"], inputs["layout"]["calo_v2_max"]
+    h = inputs["v2"]["cent"]                                            # (cent + 2, v2 + 2)
+    ce, ve = L["cent_edges"], L["v2_edges"]
+    hep.style.use("ATLAS")
+    fig = plt.figure(figsize=(11, 11))
+    gs = fig.add_gridspec(2, 1, height_ratios=(2.2, 1), hspace=0.05)
+    ax, axr = fig.add_subplot(gs[0]), fig.add_subplot(gs[1], sharex=None)
+    z = np.where(h[1:-1, 1:-1] > 0, h[1:-1, 1:-1], np.nan)
+    pcm = ax.pcolormesh(ce, ve, z.T, cmap="viridis", norm=LogNorm(vmin=1, vmax=np.nanmax(z)), rasterized=True)
+    fig.colorbar(pcm, ax=[ax, axr], pad=0.015, fraction=0.04).set_label("Events")
+    n = h[1:-1].sum(axis=1)                                             # per 1% bin, flow in v2 included
+    lines = [r"$\bf{Calorimeter\ v_{2},\ before\ the\ cut}$", "Events without flow failure",
+             r"$|z| < 10$ cm & MB, Good Calo-Cent", JET_LABELS["iter"]]
+    if v2_max is not None:
+        m = v2_cut_mask(ve, v2_max)
+        nc = h[1:-1][:, m].sum(axis=1)
+        for a in (ax,):
+            for y in (-v2_max, v2_max):
+                a.axhline(y, color="#e41a1c", linestyle="--", linewidth=1.5)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            fr = nc / n
+        ok = nc > 0
+        cc = 0.5 * (ce[:-1] + ce[1:])
+        axr.errorbar(cc[ok], fr[ok], yerr=np.sqrt(nc[ok]) / n[ok], fmt="o", color="#e41a1c", markersize=4)
+        axr.set_yscale("log")
+        axr.set_ylabel(rf"$|v_{{2}}| \geq {v2_max:g}$ fraction", fontsize=15)
+        lines.append(rf"Cut (dashed): $|v_{{2}}| < {v2_max:g}$")
+        per = []
+        for lo in range(0, 60, 10):
+            sel = (cc >= lo) & (cc < lo + 10)
+            per.append(f"{lo}–{lo + 10}%: {nc[sel].sum() / n[sel].sum():.2e}")
+        lines.append(r"Fraction cut ($|v_{2}| > 1$, not drawn: " + f"{h[1:-1, 0].sum() + h[1:-1, -1].sum():.0f} events)")
+        lines += [", ".join(per[:3]), ", ".join(per[3:])]
+    ax.text(0.03, 0.97, "\n".join(lines), transform=ax.transAxes, ha="left", va="top", fontsize=14, linespacing=1.3)
+    ax.axhline(1, color="0.6", linewidth=0.8)
+    ax.set_ylim(V2_YLIM[0], 2.3)                                        # 8 text lines above v2 = 1
+    ax.set_ylabel(r"Calorimeter $v_{2}$")
+    ax.tick_params(labelbottom=False)
+    for a in (ax, axr):
+        a.set_xlim(ce[0], ce[-1])
+    axr.set_xlabel("Centrality [%]")
+    add_header(ax, runs, None, lumi)
+    fig.subplots_adjust(left=0.11, right=0.86, bottom=0.08, top=0.95)
+    save_fig(fig, out_dir / "V1_calo_v2_cent.png", save_pdf)
+    plt.close(fig)
+
+
+def plot_v2(inputs, r_tag, runs, lumi, out_dir, save_pdf=False):
+    """Per 20% class: calo_v2_iter vs the leading-jet raw pT (before the cut), and the fraction of events at |v2| >= the
+    cut vs the leading-jet raw pT (V2_PT_EDGES; above 300 GeV in the last range). Returns the CSV rows."""
+    L, v2_max = inputs["layout"]["v2"], inputs["layout"]["calo_v2_max"]
+    h = inputs["v2"][r_tag]                                             # (class, pT + 2, v2 + 2)
+    pe, ve = L["pt_edges"], L["v2_edges"]
+    hep.style.use("ATLAS")
+    fig = plt.figure(figsize=(21, 10))
+    gs = fig.add_gridspec(2, len(CLASSES20), height_ratios=(2, 1), hspace=0.06, wspace=0.06)
+    zmax = np.nanmax(h[:, 1:-1, 1:-1])
+    m = v2_cut_mask(ve, v2_max) if v2_max is not None else None
+    edges = np.array(V2_PT_EDGES, dtype=float)
+    rows, pcm = [], None
+    for k, (lo, hi) in enumerate(CLASSES20):
+        ax, axr = fig.add_subplot(gs[0, k]), fig.add_subplot(gs[1, k])
+        z = h[k, 1:-1, 1:-1]
+        z = np.where(z > 0, z, np.nan)
+        pcm = ax.pcolormesh(pe, ve, z.T, cmap="viridis", norm=LogNorm(vmin=1, vmax=zmax), rasterized=True)
+        hk = h[k].copy()
+        hk[-2] += hk[-1]                                                # above 300 GeV into the last pT bin
+        lines = [rf"$\bf{{{lo}\text{{–}}{hi}\%}}$".replace(r"\text{–}", "-"),
+                 f"Events: {fmt_n(h[k].sum())}, no jet: {fmt_n(h[k, 1].sum())}"]
+        if m is not None:
+            for y in (-v2_max, v2_max):
+                ax.axhline(y, color="#e41a1c", linestyle="--", linewidth=1.5)
+            cut_tot = h[k][:, m].sum()
+            lines.append(rf"$|v_{{2}}| \geq {v2_max:g}$: {fmt_n(cut_tot)} ({cut_tot / h[k].sum():.1e})")
+            ib = np.searchsorted(pe, edges) + 1                         # flow index of the first bin of each range
+            fr, ef, cen, wid = [], [], [], []
+            for j in range(len(edges) - 1):
+                blk = hk[ib[j]:ib[j + 1]]
+                nt, nc = blk.sum(), blk[:, m].sum()
+                rows.append({"radius": r_tag, "cent_lo": lo, "cent_hi": hi, "pt_lo": edges[j], "pt_hi": edges[j + 1],
+                             "n_events": f"{nt:.0f}", "n_cut": f"{nc:.0f}", "frac_cut": f"{nc / nt:.4g}" if nt else ""})
+                if nc > 0:                                              # ranges with no event cut are left empty
+                    f_ = nc / nt
+                    fr.append(f_)
+                    ef.append(np.sqrt(max(f_ * (1 - f_), 1 / nt) / nt))
+                    cen.append(0.5 * (edges[j] + edges[j + 1]))
+                    wid.append(0.5 * (edges[j + 1] - edges[j]))
+            axr.errorbar(cen, fr, yerr=ef, xerr=wid, fmt="o", color="#e41a1c", markersize=4)
+            axr.set_yscale("log")
+            axr.set_ylim(1e-7, 3)
+            hi_rows = [r for r in rows if r["cent_lo"] == lo and r["pt_lo"] >= 60 and r["n_events"] != "0"]
+            nh, nch = sum(float(r["n_events"]) for r in hi_rows), sum(float(r["n_cut"]) for r in hi_rows)
+            lines.append(rf"Lead. $p_{{T}} \geq 60$ GeV: {nch:.0f} / {nh:.0f} cut")
+        ax.text(0.04, 0.97, "\n".join(lines), transform=ax.transAxes, ha="left", va="top", fontsize=14, linespacing=1.3)
+        ax.axhline(1, color="0.6", linewidth=0.8)
+        for a in (ax, axr):
+            a.set_xscale("log")
+            a.set_xlim(edges[0], edges[-1])
+        ax.set_ylim(*V2_YLIM)
+        ax.tick_params(labelbottom=False)
+        axr.set_xlabel(r"Leading jet raw $p_{T}$ [GeV]")
+        if k == 0:
+            ax.set_ylabel(r"Calorimeter $v_{2}$")
+            axr.set_ylabel(rf"$|v_{{2}}| \geq {v2_max:g}$ fraction" if v2_max is not None else "", fontsize=15)
+        else:
+            ax.tick_params(labelleft=False)
+            axr.tick_params(labelleft=False)
+        if k == len(CLASSES20) - 1:
+            add_header(ax, runs, RADII[r_tag]["r"], lumi)
+    fig.colorbar(pcm, ax=fig.axes, pad=0.01, fraction=0.02).set_label("Events")
+    fig.subplots_adjust(left=0.06, right=0.9, bottom=0.09, top=0.94)
+    save_fig(fig, out_dir / f"V2_calo_v2_leadpt_{r_tag}.png", save_pdf)
+    plt.close(fig)
+    return rows
+
+
 def write_timing_calib(fits, source, path, jet_type):
     """The Jet-Dijet timing correction (one 0-60% row per radius), in the columns of timing_correction_iternf.csv:
     t_corr = t - t0 - f(clamp(x, x_lo, x_hi)), f = sum_i c_i x^i (coefficients lowest power first)."""
@@ -2549,9 +2710,9 @@ def write_csv(rows, path):
 def main():
     parser = argparse.ArgumentParser(description="Leading-jet checks in the clean dijet sample: jet pT tail and OHCal "
                                                  "fraction (Jet-Dijet output with the dijet timing hists).")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetDijet/12-06-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetDijet/12-07-26/test.list"),
                         help="List of Jet-Dijet merged ROOT files named <run>.root (default: %(default)s)")
-    parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-01-26/test.list"),
+    parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-04-26/test.list"),
                         help="List of Event QA ROOT files named <run>.root with hLuminosity (default: %(default)s)")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/dijet_timing_iter"),
                         help="Output directory (default: %(default)s)")
@@ -2618,7 +2779,19 @@ def main():
 
     out = args.output_dir
     jet_type = inputs["layout"]["jet_type"]
-    print(f"Jet type: {jet_type}")
+    global JET_LABEL
+    JET_LABEL = JET_LABELS.get(jet_type, jet_type)
+    v2_max = inputs["layout"].get("calo_v2_max")
+    if v2_max is not None:
+        JET_LABEL += rf", $|v_{{2}}^{{\mathrm{{calo}}}}| < {v2_max:g}$"
+    print(f"Jet type: {jet_type}" + (f", |calo v2| < {v2_max:g}" if v2_max is not None else ""))
+    if inputs.get("v2"):                                                # calo v2 diagnostics (iter, 12-06-26-v2 on)
+        plot_v1(inputs, runs, lumi, out / "calo_v2", args.save_pdf)
+        for r_tag in args.radii:
+            rows_v2 = plot_v2(inputs, r_tag, runs, lumi, out / "calo_v2", args.save_pdf)
+            if rows_v2:
+                write_csv(rows_v2, out / "calo_v2" / f"calo_v2_cut_{r_tag}.csv")
+        tick("calo v2")
     templates, pp_samples = None, []
     if not args.no_templates and jet_type != "iternf":
         print(f"C5 / C6 skipped: the templates are iternf MC, the production has {jet_type} jets")
