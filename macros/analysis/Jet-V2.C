@@ -1,21 +1,30 @@
 // Jet v2 vs centrality with the scalar product method (tasks/jet-v2-sp.md)
 //
-// Reads the f4a_bkgsub trees (11-26-26 on) with both jet types: 'iter' (flow-modulated UE subtraction) and 'iternf'
-// (no flow), R = 0.2 and 0.3. Event selection: |z| < 10 cm (MB from the skim), centrality 0-60 %, Good Calo-Cent (the
-// Calo-MBD cut of Jet-Dijet), calibrated sEPD Q vectors (ep_status 0, finite), and no flow failure of the iter
-// subtraction (excluded by default; the failure events fill separate QA hists). Jets: E > 0, |eta| < 0.9 (R = 0.2) or
-// 0.8 (R = 0.3); the pT axis is the calibrated pT, thresholds are applied later in the plot script.
+// Reads the f4a_bkgsub trees (12-04-26 on: needs the recentered Q branches qx_rec_*) with both jet types: 'iter'
+// (flow-modulated UE subtraction) and 'iternf' (no flow), R = 0.2 and 0.3. Event selection: |z| < 10 cm (MB from the
+// skim), centrality 0-60 %, Good Calo-Cent (the Calo-MBD cut of Jet-Dijet), calibrated sEPD Q vectors (ep_status 0,
+// finite), no flow failure of the iter subtraction, and |calo_v2_iter| < calo_v2_max (default 0.48, as Jet-Dijet /
+// Jet-Anav3: above 0.5 the flow modulation goes negative and the subtraction makes fake jets), for both jet types, so
+// iter and iternf use the same events. The flow-failure events (iternf jets) and the calo v2 cut events (both jet
+// types) fill separate hists (_ffail, _v2cut), so "without the cut" is the sum and needs no rerun. Jets: E > 0,
+// |eta| < 0.9 (R = 0.2) or 0.8 (R = 0.3); the pT axis is the calibrated pT, thresholds are applied in the plot script.
 //
 // Scalar product with u = exp(2i phi_jet) and the n = 2 sEPD Q vectors of the south (S) and north (N) arms. The result
 // pairs every jet with the arm in the opposite hemisphere (eta > 0 with Q_S, eta < 0 with Q_N); the other two pairs are
 // filled too (non-flow check). The means are exact averages: TProfile / TProfile2D vs centrality (1 % bins) and calibrated
 // pT (1 GeV bins, 10 - 100 GeV), for three versions of Q:
 //   flattened  qx_<S|N>, qy_<S|N> from the tree (recentered x flattening matrix): the result;
-//   raw        qx_raw_*, qy_raw_*: <u Q_raw*> and <Q_S,raw Q_N,raw*>;
-//   recentered rebuilt in the plot script per run, from the raw sums and <Q_raw> (events), <u> (jets):
-//              <u (Q_raw - <Q_raw>)*> = <u Q_raw*> - <u><Q_raw>*.
+//   recentered qx_rec_<S|N>, qy_rec_<S|N> from the tree;
+//   raw        qx_raw_*, qy_raw_*: <u Q_raw*> and <Q_S,raw Q_N,raw*>.
 // Resolution term <Q_S Q_N*> over all selected events. Distributions of Re(Q_S Q_N*) and of Re(u Q_opp*) per pT class,
 // and the |Q_opp|-weighted phi - Psi_opp distributions, are QA only.
+//
+// Jet timing (with both timing files, tasks/jet-dijet-timing-iter.md): t_corr = t - t0 - f(clamp(x, x_lo, x_hi)), x the
+// jet's OHCal energy fraction, f the 0-60 % dijet quartic per radius (files/calib/timing_dijet_fit_iter.csv); a jet is in
+// time if t_lo <= t_corr <= t_hi, the single dijet leading-jet mu +- 3 sigma window of the radius (the pt_lo = pt_hi = -1
+// rows of files/calib/timing_window_dijet_iter.csv). The same files are used for both jet types. Jets with t, t0 or x
+// not finite are out of time. The in-time jets fill copies of the jet hists (_tw); the events are the same, so the
+// resolution term is shared.
 //
 // One output file per input (a job chunk of one run): all hists merge with hadd.
 
@@ -32,10 +41,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -68,6 +80,7 @@ class JetV2
   void run()
   {
     setup_calo_mbd_cut();
+    setup_timing();
     setup_chain();
     init_hists();
     process_events();
@@ -75,6 +88,14 @@ class JetV2
   }
 
   void set_sigma_cut(double sigma) { m_sigma_cut = sigma; }
+  // Skip events with |calo_v2_iter| >= v2_max (both jet types); <= 0: no cut
+  void set_calo_v2_max(double v2_max) { m_calo_v2_max = v2_max; }
+  // Timing correction f(x) and window CSVs (see the header); both "none" (or empty): no timing hists
+  void set_timing_files(std::string corr_file, std::string window_file)
+  {
+    m_timing_corr_file = std::move(corr_file);
+    m_timing_window_file = std::move(window_file);
+  }
 
  private:
   // Event selection
@@ -140,8 +161,52 @@ class JetV2
   static constexpr int m_bins_dphi = 64;  // phi - Psi_2 over one period [-pi/2, pi/2)
   static constexpr int m_bins_seeds = 200;
   static constexpr double m_seeds_max = 200;
-  static constexpr int m_bins_calo_v2 = 120;
-  static constexpr double m_calo_v2_max = 0.3;
+  static constexpr int m_bins_calo_v2 = 200;  // calo_v2_iter: 0.01 bins over [-1, 1] (9999 = not filled: overflow)
+  static constexpr double m_calo_v2_axis = 1;
+
+  // 20 % centrality classes of the calo v2 and timing QA hists
+  static constexpr std::array<double, 4> m_qa_cent_edges = {0, 20, 40, 60};
+  static constexpr size_t m_n_qa_cent = m_qa_cent_edges.size() - 1;
+  // Leading-jet calibrated pT axis of the calo v2 QA: [0, 10) = no jet passing the cuts (the tree holds pT_calib >= 10),
+  // then 1 GeV bins to 100 GeV and 10 GeV bins to 300 GeV
+  static std::vector<double> lead_pt_edges()
+  {
+    std::vector<double> e = {0};
+    for (int k = 10; k < 100; ++k)
+    {
+      e.push_back(k);
+    }
+    for (int k = 100; k <= 300; k += 10)
+    {
+      e.push_back(k);
+    }
+    return e;
+  }
+  static constexpr double m_lead_pt_no_jet = 5;  // fill value of events without a jet
+  // Corrected jet time axis of the timing QA: 0.1 ns bins over +-20 ns
+  static constexpr int m_bins_time = 400;
+  static constexpr double m_time_max = 20;
+
+  // Timing correction and window of one radius (see the header)
+  static constexpr size_t m_n_timing_coef = 5;
+  struct Timing
+  {
+    double x_lo{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
+    double x_hi{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
+    std::array<double, m_n_timing_coef> c{};       // NOLINT(misc-non-private-member-variables-in-classes)
+    double t_lo{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
+    double t_hi{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
+    bool has_f{false};                             // NOLINT(misc-non-private-member-variables-in-classes)
+    bool has_window{false};                        // NOLINT(misc-non-private-member-variables-in-classes)
+  };
+
+  // Event classes after the ep_status cut: selected, flow failure (iternf jets only), cut by calo v2 (both jet types)
+  enum EvClass : std::uint8_t
+  {
+    SEL,
+    FFAIL,
+    V2CUT
+  };
 
   struct QVec
   {
@@ -155,6 +220,8 @@ class JetV2
     std::vector<double> *e{nullptr};         // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> *eta{nullptr};       // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> *phi{nullptr};       // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> *t{nullptr};         // NOLINT(misc-non-private-member-variables-in-classes) jet time (timing only)
+    std::vector<double> *ohcal_frac{nullptr};  // NOLINT(misc-non-private-member-variables-in-classes) (timing only)
   };
 
   struct EventData
@@ -172,8 +239,11 @@ class JetV2
     bool is_flow_failure{false};
     int seeds{0};
     float calo_v2{0};
+    float t0{0};  // MBD t0 (timing only)
     std::array<std::vector<float> *, N_ARMS> qx{};
     std::array<std::vector<float> *, N_ARMS> qy{};
+    std::array<std::vector<float> *, N_ARMS> qx_rec{};
+    std::array<std::vector<float> *, N_ARMS> qy_rec{};
     std::array<std::vector<float> *, N_ARMS> qx_raw{};
     std::array<std::vector<float> *, N_ARMS> qy_raw{};
     std::array<std::array<JetData, m_n_radii>, N_JET_TYPES> jets{};
@@ -182,21 +252,41 @@ class JetV2
   // Per jet type and radius
   struct JetHists
   {
-    // [hemisphere][arm]: <Re(u Q*)>, <Im(u Q*)> (flattened Q), <Re(u Q_raw*)> vs centrality and calibrated pT
+    // [hemisphere][arm]: <Re(u Q*)>, <Im(u Q*)> (flattened Q), <Re(u Q_rec*)>, <Re(u Q_raw*)> vs centrality and
+    // calibrated pT
     std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_re{};
     std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_im{};
+    std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQRec_re{};
     std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQRaw_re{};
-    // [hemisphere]: <cos 2phi>, <sin 2phi> (for the recentered level and the acceptance QA), jet counts
+    // [hemisphere]: <cos 2phi>, <sin 2phi> (acceptance QA), jet counts
     std::array<TProfile2D *, N_HEMIS> p2ux{};
     std::array<TProfile2D *, N_HEMIS> p2uy{};
     std::array<TH2 *, N_HEMIS> h2JetPtCent{};
     // Flow-failure events, iternf only: [hemisphere][arm] <Re(u Q*)>, [hemisphere] jet counts
     std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_re_ffail{};
     std::array<TH2 *, N_HEMIS> h2JetPtCent_ffail{};
+    // Calo v2 cut events, both jet types: [hemisphere][arm] <Re(u Q*)>, [hemisphere] jet counts; _tw: in-time jets only
+    std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_re_v2cut{};
+    std::array<TH2 *, N_HEMIS> h2JetPtCent_v2cut{};
+    std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_re_v2cut_tw{};
+    std::array<TH2 *, N_HEMIS> h2JetPtCent_v2cut_tw{};
     // QA distributions per coarse pT class, opposite-hemisphere arm: Re(u Q_opp*) vs centrality, and phi - Psi_opp
     // vs centrality weighted by |Q_opp|
     std::array<TH2 *, m_n_dist_pt> h2uQ_re{};
     std::array<TH2 *, m_n_dist_pt> h2DphiQw{};
+    // In-time jets (timing only): the hists above without the raw level and the Re(u Q_opp*) distributions
+    std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_re_tw{};
+    std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQ_im_tw{};
+    std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS> p2uQRec_re_tw{};
+    std::array<TProfile2D *, N_HEMIS> p2ux_tw{};
+    std::array<TProfile2D *, N_HEMIS> p2uy_tw{};
+    std::array<TH2 *, N_HEMIS> h2JetPtCent_tw{};
+    std::array<TH2 *, m_n_dist_pt> h2DphiQw_tw{};
+    // Calo v2 QA (before the calo v2 cut, no flow failure): calo_v2_iter vs leading-jet calibrated pT, per 20 % class
+    std::array<TH2 *, m_n_qa_cent> h2CaloV2LeadPt{};
+    // Timing QA (selected events, timing only): t_corr vs calibrated pT per 20 % class; jets with t_corr not finite
+    std::array<TH2 *, m_n_qa_cent> h2TimeCorrPt{};
+    TH1 *hTimeNaNPt{nullptr};
   };
 
   enum EventBin : std::uint8_t
@@ -207,6 +297,7 @@ class JetV2
     CALOMBD,
     EP,
     NO_FLOW_FAIL,
+    CALO_V2,  // the selected events
     N_EVENT_BINS
   };
 
@@ -216,10 +307,16 @@ class JetV2
   long long m_events_to_process;
   std::string m_output_dir;
   double m_sigma_cut{3.5};
+  double m_calo_v2_max{0.48};
+  std::string m_timing_corr_file{"none"};
+  std::string m_timing_window_file{"none"};
+  std::array<Timing, m_n_radii> m_timing{};
+  bool m_has_timing{false};
 
   // --- State ---
   EventData m_event_data;
   std::array<QVec, N_ARMS> m_q{};      // flattened, n = 2
+  std::array<QVec, N_ARMS> m_q_rec{};  // recentered, n = 2
   std::array<QVec, N_ARMS> m_q_raw{};  // raw, n = 2
   std::unique_ptr<TChain> m_chain;
   std::unique_ptr<TProfile> m_profile_calo_mbd;
@@ -234,11 +331,17 @@ class JetV2
   TProfile *m_pQSQN_re{nullptr};
   TProfile *m_pQSQN_im{nullptr};
   TProfile *m_pQSQN_re_ffail{nullptr};
+  TH1 *m_hCaloV2CutCent{nullptr};
+  TProfile *m_pQSQN_re_v2cut{nullptr};
+  TProfile *m_pQSQNRec_re{nullptr};
+  TProfile *m_pQSQNRec_im{nullptr};
   TProfile *m_pQSQNRaw_re{nullptr};
   TProfile *m_pQSQNRaw_im{nullptr};
   std::array<TProfile *, N_ARMS> m_pQ2{};     // <|Q|^2>, flattened
   std::array<TProfile *, N_ARMS> m_pQx{};     // <Qx>, flattened (should be 0)
   std::array<TProfile *, N_ARMS> m_pQy{};
+  std::array<TProfile *, N_ARMS> m_pQxRec{};  // <Qx_rec> (should be 0)
+  std::array<TProfile *, N_ARMS> m_pQyRec{};
   std::array<TProfile *, N_ARMS> m_pQxRaw{};  // <Qx_raw>: the recentering offsets
   std::array<TProfile *, N_ARMS> m_pQyRaw{};
   TH2 *m_h2QSQN_re{nullptr};
@@ -249,17 +352,25 @@ class JetV2
 
   // --- Helpers ---
   void setup_calo_mbd_cut();
+  void setup_timing();
   void setup_chain();
   void init_hists();
   bool check_CaloMBD() const;
   bool read_q();
   void check_run() const;
-  void fill_event(bool ffail);
-  void fill_jets(size_t it, size_t ir, bool ffail);
+  void fill_event_qa(bool ffail);
+  void fill_event();
+  void fill_calo_v2_qa();
+  void fill_jets(size_t it, size_t ir, EvClass cls);
+  bool pass_jet(const JetData &jd, size_t j, size_t ir) const;
+  double time_corr(size_t ir, const JetData &jd, size_t j) const;
   void process_events();
   void save_results() const;
   static int dist_pt_class(double pt);
+  static int qa_cent_class(double cent);
   static std::string edge_tag(double x);
+  using CsvRows = std::vector<std::vector<std::string>>;
+  static CsvRows read_csv(const std::string &path);
 
   template <typename T, typename... Args>
   T *book(const std::string &name, Args &&...args)
@@ -323,6 +434,203 @@ bool JetV2::check_CaloMBD() const
   return sigma > 0.0 && std::abs(total_energy - mean) <= m_sigma_cut * sigma;
 }
 
+// CSV rows without the '#' comment lines; the first row is the header, every row must have as many fields
+JetV2::CsvRows JetV2::read_csv(const std::string &path)
+{
+  std::ifstream file(path);
+  if (!file)
+  {
+    throw std::runtime_error(std::format("Could not open {}", path));
+  }
+  CsvRows rows;
+  std::string line;
+  while (std::getline(file, line))
+  {
+    if (!line.empty() && line.back() == '\r')
+    {
+      line.pop_back();
+    }
+    if (line.empty() || line[0] == '#')
+    {
+      continue;
+    }
+    std::vector<std::string> fields;
+    std::stringstream ss(line);
+    std::string field;
+    while (std::getline(ss, field, ','))
+    {
+      fields.push_back(field);
+    }
+    if (!rows.empty() && fields.size() != rows[0].size())
+    {
+      throw std::runtime_error(std::format("Row {} of {} has {} fields, expected {}", rows.size(), path, fields.size(), rows[0].size()));
+    }
+    rows.push_back(std::move(fields));
+  }
+  if (rows.size() < 2)
+  {
+    throw std::runtime_error(std::format("No rows in {}", path));
+  }
+  return rows;
+}
+
+// The timing correction f(x) (one 0-60 % row per radius) and the single timing window per radius (the pt_lo = pt_hi = -1
+// rows; the per-pT rows are not used). Both files or none.
+void JetV2::setup_timing()
+{
+  auto is_none = [](const std::string &s) { return s.empty() || s == "none"; };
+  if (is_none(m_timing_corr_file) && is_none(m_timing_window_file))
+  {
+    std::cout << "No timing files: no timing hists" << std::endl;
+    return;
+  }
+  if (is_none(m_timing_corr_file) || is_none(m_timing_window_file))
+  {
+    throw std::runtime_error("The timing cut needs both the timing correction file and the timing window file");
+  }
+  std::cout << "Processing... setup_timing" << std::endl;
+
+  auto column = [](const CsvRows &rows, const std::string &name, const std::string &path)
+  {
+    const auto &hdr = rows[0];
+    auto it = std::ranges::find(hdr, name);
+    if (it == hdr.end())
+    {
+      throw std::runtime_error(std::format("No column {} in {}", name, path));
+    }
+    return static_cast<size_t>(it - hdr.begin());
+  };
+  auto number = [](const std::string &str, const std::string &path)
+  {
+    try
+    {
+      return std::stod(str);
+    }
+    catch (const std::exception &)
+    {
+      throw std::runtime_error(std::format("Bad number '{}' in {}", str, path));
+    }
+  };
+  auto radius_index = [](const std::string &tag, const std::string &path)
+  {
+    const auto it = std::ranges::find(m_radius_tag, tag);
+    if (it == m_radius_tag.end())
+    {
+      throw std::runtime_error(std::format("Unknown radius {} in {}", tag, path));
+    }
+    return static_cast<size_t>(it - m_radius_tag.begin());
+  };
+
+  // f(x)
+  {
+    const std::string &path = m_timing_corr_file;
+    const CsvRows rows = read_csv(path);
+    const size_t i_r = column(rows, "radius", path);
+    const size_t i_clo = column(rows, "cent_lo", path);
+    const size_t i_chi = column(rows, "cent_hi", path);
+    const size_t i_xlo = column(rows, "x_lo", path);
+    const size_t i_xhi = column(rows, "x_hi", path);
+    std::array<size_t, m_n_timing_coef> i_c{};
+    for (size_t i = 0; i < m_n_timing_coef; ++i)
+    {
+      i_c[i] = column(rows, std::format("c{}", i), path);
+    }
+    for (size_t row = 1; row < rows.size(); ++row)
+    {
+      const auto &f = rows[row];
+      const size_t ir = radius_index(f[i_r], path);
+      Timing &tm = m_timing[ir];
+      if (tm.has_f)
+      {
+        throw std::runtime_error(std::format("Two rows for {} in {}: Jet-V2 uses one 0-60% f(x) per radius", m_radius_tag[ir], path));
+      }
+      if (number(f[i_clo], path) > 0 || number(f[i_chi], path) < m_cent_max)
+      {
+        throw std::runtime_error(std::format("Row {} of {} does not cover 0-{}%: Jet-V2 uses one 0-60% f(x) per radius", row, path, m_cent_max));
+      }
+      tm.x_lo = number(f[i_xlo], path);
+      tm.x_hi = number(f[i_xhi], path);
+      if (!(tm.x_lo < tm.x_hi))
+      {
+        throw std::runtime_error(std::format("Row {} of {}: x_lo {} must be below x_hi {}", row, path, tm.x_lo, tm.x_hi));
+      }
+      for (size_t i = 0; i < m_n_timing_coef; ++i)
+      {
+        tm.c[i] = number(f[i_c[i]], path);
+      }
+      tm.has_f = true;
+    }
+  }
+
+  // single window
+  {
+    const std::string &path = m_timing_window_file;
+    const CsvRows rows = read_csv(path);
+    const size_t i_r = column(rows, "radius", path);
+    const size_t i_plo = column(rows, "pt_lo", path);
+    const size_t i_phi = column(rows, "pt_hi", path);
+    const size_t i_tlo = column(rows, "t_lo", path);
+    const size_t i_thi = column(rows, "t_hi", path);
+    for (size_t row = 1; row < rows.size(); ++row)
+    {
+      const auto &f = rows[row];
+      if (number(f[i_plo], path) != -1 || number(f[i_phi], path) != -1)
+      {
+        continue;  // a per-pT window
+      }
+      const size_t ir = radius_index(f[i_r], path);
+      Timing &tm = m_timing[ir];
+      if (tm.has_window)
+      {
+        throw std::runtime_error(std::format("Two single windows (pt_lo = pt_hi = -1) for {} in {}", m_radius_tag[ir], path));
+      }
+      tm.t_lo = number(f[i_tlo], path);
+      tm.t_hi = number(f[i_thi], path);
+      if (!(tm.t_lo < tm.t_hi))
+      {
+        throw std::runtime_error(std::format("Row {} of {}: t_lo {} must be below t_hi {}", row, path, tm.t_lo, tm.t_hi));
+      }
+      tm.has_window = true;
+    }
+  }
+
+  for (size_t ir = 0; ir < m_n_radii; ++ir)
+  {
+    const Timing &tm = m_timing[ir];
+    if (!tm.has_f)
+    {
+      throw std::runtime_error(std::format("No timing correction for {} in {}", m_radius_tag[ir], m_timing_corr_file));
+    }
+    if (!tm.has_window)
+    {
+      throw std::runtime_error(std::format("No single timing window for {} in {}", m_radius_tag[ir], m_timing_window_file));
+    }
+    std::cout << std::format("Timing {}: f x in [{:.3f}, {:.3f}], c = {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}; window [{:.4f}, {:.4f}] ns\n",
+                             m_radius_tag[ir], tm.x_lo, tm.x_hi, tm.c[0], tm.c[1], tm.c[2], tm.c[3], tm.c[4], tm.t_lo, tm.t_hi);
+  }
+  m_has_timing = true;
+}
+
+// t_corr = t - t0 - f(clamp(x, x_lo, x_hi)) of jet j; NaN if t, t0 or x is not finite
+double JetV2::time_corr(size_t ir, const JetData &jd, size_t j) const
+{
+  const double t = (*jd.t)[j];
+  const double x = (*jd.ohcal_frac)[j];
+  const double t0 = m_event_data.t0;
+  if (!std::isfinite(t) || !std::isfinite(x) || !std::isfinite(t0))
+  {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const Timing &tm = m_timing[ir];
+  const double xc = std::clamp(x, tm.x_lo, tm.x_hi);
+  double f = 0;
+  for (size_t i = m_n_timing_coef; i-- > 0;)
+  {
+    f = f * xc + tm.c[i];
+  }
+  return t - t0 - f;
+}
+
 void JetV2::setup_chain()
 {
   std::cout << "Processing... setup_chain" << std::endl;
@@ -359,12 +667,18 @@ void JetV2::setup_chain()
   enable("is_flow_failure_iter", &ed.is_flow_failure);
   enable("seeds_iter", &ed.seeds);
   enable("calo_v2_iter", &ed.calo_v2);
+  if (m_has_timing)
+  {
+    enable("t0", &ed.t0);
+  }
 
   for (size_t ia = 0; ia < N_ARMS; ++ia)
   {
     const char *a = m_arm_tag[ia];
     enable(std::format("qx_{}", a), &ed.qx[ia]);
     enable(std::format("qy_{}", a), &ed.qy[ia]);
+    enable(std::format("qx_rec_{}", a), &ed.qx_rec[ia]);
+    enable(std::format("qy_rec_{}", a), &ed.qy_rec[ia]);
     enable(std::format("qx_raw_{}", a), &ed.qx_raw[ia]);
     enable(std::format("qy_raw_{}", a), &ed.qy_raw[ia]);
   }
@@ -379,6 +693,11 @@ void JetV2::setup_chain()
       enable(std::format("e_{}", tag), &jd.e);
       enable(std::format("eta_{}", tag), &jd.eta);
       enable(std::format("phi_{}", tag), &jd.phi);
+      if (m_has_timing)
+      {
+        enable(std::format("t_{}", tag), &jd.t);
+        enable(std::format("ohcal_frac_{}", tag), &jd.ohcal_frac);
+      }
     }
   }
 }
@@ -398,6 +717,17 @@ int JetV2::dist_pt_class(double pt)
   return static_cast<int>(std::distance(m_dist_pt_edges.begin(), it)) - 1;
 }
 
+// The 20 % class of the QA hists; -1 outside 0-60 %
+int JetV2::qa_cent_class(double cent)
+{
+  if (!(cent >= m_qa_cent_edges.front()) || !(cent < m_qa_cent_edges.back()))
+  {
+    return -1;
+  }
+  const auto it = std::upper_bound(m_qa_cent_edges.begin(), m_qa_cent_edges.end(), cent);
+  return static_cast<int>(std::distance(m_qa_cent_edges.begin(), it)) - 1;
+}
+
 void JetV2::init_hists()
 {
   std::cout << "Processing... init_hists" << std::endl;
@@ -408,8 +738,9 @@ void JetV2::init_hists()
 
   // --- Event hists ---
   m_hEvent = book<TH1D>("hEvent", "Events; ; Events", N_EVENT_BINS, 0, N_EVENT_BINS);
+  const std::string v2_label = m_calo_v2_max > 0 ? std::format("|v_{{2}}^{{calo}}| < {:g}", m_calo_v2_max) : std::string("No v_{2}^{calo} Cut");
   const std::array<std::string, N_EVENT_BINS> labels = {
-      "Entries (MB skim)", "|z| < 10 cm", "Centrality 0-60%", "Good Calo-Cent", "ep_status 0, Q finite", "No Flow Failure"};
+      "Entries (MB skim)", "|z| < 10 cm", "Centrality 0-60%", "Good Calo-Cent", "ep_status 0, Q finite", "No Flow Failure", v2_label};
   for (size_t i = 0; i < labels.size(); ++i)
   {
     m_hEvent->GetXaxis()->SetBinLabel(static_cast<int>(i) + 1, labels[i].c_str());
@@ -432,9 +763,12 @@ void JetV2::init_hists()
   {
     m_h2SeedsCent[k] = book<TH2D>(std::format("h2SeedsCent_{}", ok_tag[k]), std::format("{} Events; {}; Seeds (iter)", ok_tag[k], cent_axis).c_str(),
                                   m_bins_cent, m_cent_low, m_cent_high, m_bins_seeds, -0.5, m_seeds_max - 0.5);
+    // before the calo v2 cut
     m_h2CaloV2Cent[k] = book<TH2D>(std::format("h2CaloV2Cent_{}", ok_tag[k]), std::format("{} Events; {}; Calo v_{{2}} (iter)", ok_tag[k], cent_axis).c_str(),
-                                   m_bins_cent, m_cent_low, m_cent_high, m_bins_calo_v2, -m_calo_v2_max, m_calo_v2_max);
+                                   m_bins_cent, m_cent_low, m_cent_high, m_bins_calo_v2, -m_calo_v2_axis, m_calo_v2_axis);
   }
+  m_hCaloV2CutCent = book<TH1D>("hCaloV2CutCent", std::format("Events Cut by {} (No Flow Failure); {}; Events", v2_label, cent_axis).c_str(),
+                                m_bins_cent, m_cent_low, m_cent_high);
 
   auto event_profile = [&](const std::string &name, const std::string &ylabel)
   {
@@ -444,6 +778,10 @@ void JetV2::init_hists()
   m_pQSQN_im = event_profile("pQSQN_im", "#LTIm(Q_{2}^{S} Q_{2}^{N*})#GT");
   m_pQSQN_re_ffail = book<TProfile>("pQSQN_re_ffail", std::format("Flow-Failure Events; {}; #LTRe(Q_{{2}}^{{S}} Q_{{2}}^{{N*}})#GT", cent_axis).c_str(),
                                     m_bins_cent, m_cent_low, m_cent_high);
+  m_pQSQN_re_v2cut = book<TProfile>("pQSQN_re_v2cut", std::format("Events Cut by {}; {}; #LTRe(Q_{{2}}^{{S}} Q_{{2}}^{{N*}})#GT", v2_label, cent_axis).c_str(),
+                                    m_bins_cent, m_cent_low, m_cent_high);
+  m_pQSQNRec_re = event_profile("pQSQNRec_re", "#LTRe(Q_{2,rec}^{S} Q_{2,rec}^{N*})#GT");
+  m_pQSQNRec_im = event_profile("pQSQNRec_im", "#LTIm(Q_{2,rec}^{S} Q_{2,rec}^{N*})#GT");
   m_pQSQNRaw_re = event_profile("pQSQNRaw_re", "#LTRe(Q_{2,raw}^{S} Q_{2,raw}^{N*})#GT");
   m_pQSQNRaw_im = event_profile("pQSQNRaw_im", "#LTIm(Q_{2,raw}^{S} Q_{2,raw}^{N*})#GT");
   for (size_t ia = 0; ia < N_ARMS; ++ia)
@@ -452,6 +790,8 @@ void JetV2::init_hists()
     m_pQ2[ia] = event_profile(std::format("pQ{}2", a), std::format("#LT|Q_{{2}}^{{{}}}|^{{2}}#GT", a));
     m_pQx[ia] = event_profile(std::format("pQx_{}", a), std::format("#LTQ_{{2,x}}^{{{}}}#GT", a));
     m_pQy[ia] = event_profile(std::format("pQy_{}", a), std::format("#LTQ_{{2,y}}^{{{}}}#GT", a));
+    m_pQxRec[ia] = event_profile(std::format("pQxRec_{}", a), std::format("#LTQ_{{2,x,rec}}^{{{}}}#GT", a));
+    m_pQyRec[ia] = event_profile(std::format("pQyRec_{}", a), std::format("#LTQ_{{2,y,rec}}^{{{}}}#GT", a));
     m_pQxRaw[ia] = event_profile(std::format("pQxRaw_{}", a), std::format("#LTQ_{{2,x,raw}}^{{{}}}#GT", a));
     m_pQyRaw[ia] = event_profile(std::format("pQyRaw_{}", a), std::format("#LTQ_{{2,y,raw}}^{{{}}}#GT", a));
   }
@@ -475,32 +815,79 @@ void JetV2::init_hists()
                                 m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
       };
 
+      auto jet_count = [&](const std::string &name, const std::string &label)
+      {
+        return book<TH2D>(name, std::format("{}; {}; {}; Jets", label, cent_axis, pt_axis).c_str(), m_bins_cent, m_cent_low, m_cent_high, m_bins_pt,
+                          m_pt_low, m_pt_high);
+      };
+
       for (size_t ih = 0; ih < N_HEMIS; ++ih)
       {
         const char *hm = m_hemi_tag[ih];
         const std::string label = std::format("{}, {}", jet_label, ih == ETAPOS ? "#eta > 0" : "#eta #leq 0");
+        const std::string label_tw = label + ", in time";
+        const std::string label_v2cut = std::format("{}, events cut by {}", label, v2_label);
         for (size_t ia = 0; ia < N_ARMS; ++ia)
         {
           const char *a = m_arm_tag[ia];
-          h.p2uQ_re[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}", a, jt, hm), label, std::format("#LTRe(u Q_{{2}}^{{{}*}})#GT", a));
-          h.p2uQ_im[ih][ia] = jet_profile(std::format("p2uQ{}_im_{}_{}", a, jt, hm), label, std::format("#LTIm(u Q_{{2}}^{{{}*}})#GT", a));
+          const std::string re_label = std::format("#LTRe(u Q_{{2}}^{{{}*}})#GT", a);
+          const std::string im_label = std::format("#LTIm(u Q_{{2}}^{{{}*}})#GT", a);
+          const std::string rec_label = std::format("#LTRe(u Q_{{2,rec}}^{{{}*}})#GT", a);
+          h.p2uQ_re[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}", a, jt, hm), label, re_label);
+          h.p2uQ_im[ih][ia] = jet_profile(std::format("p2uQ{}_im_{}_{}", a, jt, hm), label, im_label);
+          h.p2uQRec_re[ih][ia] = jet_profile(std::format("p2uQ{}Rec_re_{}_{}", a, jt, hm), label, rec_label);
           h.p2uQRaw_re[ih][ia] = jet_profile(std::format("p2uQ{}Raw_re_{}_{}", a, jt, hm), label, std::format("#LTRe(u Q_{{2,raw}}^{{{}*}})#GT", a));
           if (it == ITERNF)
           {
-            h.p2uQ_re_ffail[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}_ffail", a, jt, hm), label + ", flow-failure events",
-                                                  std::format("#LTRe(u Q_{{2}}^{{{}*}})#GT", a));
+            h.p2uQ_re_ffail[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}_ffail", a, jt, hm), label + ", flow-failure events", re_label);
+          }
+          h.p2uQ_re_v2cut[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}_v2cut", a, jt, hm), label_v2cut, re_label);
+          if (m_has_timing)
+          {
+            h.p2uQ_re_tw[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}_tw", a, jt, hm), label_tw, re_label);
+            h.p2uQ_im_tw[ih][ia] = jet_profile(std::format("p2uQ{}_im_{}_{}_tw", a, jt, hm), label_tw, im_label);
+            h.p2uQRec_re_tw[ih][ia] = jet_profile(std::format("p2uQ{}Rec_re_{}_{}_tw", a, jt, hm), label_tw, rec_label);
+            h.p2uQ_re_v2cut_tw[ih][ia] = jet_profile(std::format("p2uQ{}_re_{}_{}_v2cut_tw", a, jt, hm), label_v2cut + ", in time", re_label);
           }
         }
         h.p2ux[ih] = jet_profile(std::format("p2ux_{}_{}", jt, hm), label, "#LTcos 2#phi#GT");
         h.p2uy[ih] = jet_profile(std::format("p2uy_{}_{}", jt, hm), label, "#LTsin 2#phi#GT");
-        h.h2JetPtCent[ih] = book<TH2D>(std::format("h2JetPtCent_{}_{}", jt, hm), std::format("{}; {}; {}; Jets", label, cent_axis, pt_axis).c_str(),
-                                       m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+        h.h2JetPtCent[ih] = jet_count(std::format("h2JetPtCent_{}_{}", jt, hm), label);
         if (it == ITERNF)
         {
-          h.h2JetPtCent_ffail[ih] = book<TH2D>(std::format("h2JetPtCent_{}_{}_ffail", jt, hm),
-                                               std::format("{}, flow-failure events; {}; {}; Jets", label, cent_axis, pt_axis).c_str(),
-                                               m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+          h.h2JetPtCent_ffail[ih] = jet_count(std::format("h2JetPtCent_{}_{}_ffail", jt, hm), label + ", flow-failure events");
         }
+        h.h2JetPtCent_v2cut[ih] = jet_count(std::format("h2JetPtCent_{}_{}_v2cut", jt, hm), label_v2cut);
+        if (m_has_timing)
+        {
+          h.p2ux_tw[ih] = jet_profile(std::format("p2ux_{}_{}_tw", jt, hm), label_tw, "#LTcos 2#phi#GT");
+          h.p2uy_tw[ih] = jet_profile(std::format("p2uy_{}_{}_tw", jt, hm), label_tw, "#LTsin 2#phi#GT");
+          h.h2JetPtCent_tw[ih] = jet_count(std::format("h2JetPtCent_{}_{}_tw", jt, hm), label_tw);
+          h.h2JetPtCent_v2cut_tw[ih] = jet_count(std::format("h2JetPtCent_{}_{}_v2cut_tw", jt, hm), label_v2cut + ", in time");
+        }
+      }
+
+      // calo v2 QA (before the calo v2 cut) and timing QA, per 20 % class
+      const std::vector<double> lead_edges = lead_pt_edges();
+      for (size_t ic = 0; ic < m_n_qa_cent; ++ic)
+      {
+        const std::string ctag = std::format("cent_{}_{}", edge_tag(m_qa_cent_edges[ic]), edge_tag(m_qa_cent_edges[ic + 1]));
+        const std::string clabel = std::format("{}-{}%", edge_tag(m_qa_cent_edges[ic]), edge_tag(m_qa_cent_edges[ic + 1]));
+        h.h2CaloV2LeadPt[ic] = book<TH2D>(std::format("h2CaloV2LeadPt_{}_{}", jt, ctag),
+                                          std::format("{}, {}, no flow failure, before the v_{{2}}^{{calo}} cut ([0, 10): no jet); Leading {}; Calo v_{{2}} (iter)",
+                                                      jet_label, clabel, pt_axis).c_str(),
+                                          static_cast<int>(lead_edges.size()) - 1, lead_edges.data(), m_bins_calo_v2, -m_calo_v2_axis, m_calo_v2_axis);
+        if (m_has_timing)
+        {
+          h.h2TimeCorrPt[ic] = book<TH2D>(std::format("h2TimeCorrPt_{}_{}", jt, ctag),
+                                          std::format("{}, {}; {}; t - t_{{0}} - f(x) [ns]", jet_label, clabel, pt_axis).c_str(), m_bins_pt, m_pt_low,
+                                          m_pt_high, m_bins_time, -m_time_max, m_time_max);
+        }
+      }
+      if (m_has_timing)
+      {
+        h.hTimeNaNPt = book<TH1D>(std::format("hTimeNaNPt_{}", jt), std::format("{}, t, t_{{0}} or x not finite; {}; Jets", jet_label, pt_axis).c_str(),
+                                  m_bins_pt, m_pt_low, m_pt_high);
       }
 
       for (size_t ip = 0; ip < m_n_dist_pt; ++ip)
@@ -514,6 +901,13 @@ void JetV2::init_hists()
                                     std::format("{}; {}; #phi - #Psi_{{2}}^{{opp}}; #Sigma |Q_{{2}}^{{opp}}|", label, cent_axis).c_str(),
                                     m_bins_cent, m_cent_low, m_cent_high, m_bins_dphi, -std::numbers::pi / 2, std::numbers::pi / 2);
         h.h2DphiQw[ip]->Sumw2();
+        if (m_has_timing)
+        {
+          h.h2DphiQw_tw[ip] = book<TH2D>(std::format("h2DphiQw_{}_{}_tw", jt, pt_tag),
+                                         std::format("{}, in time; {}; #phi - #Psi_{{2}}^{{opp}}; #Sigma |Q_{{2}}^{{opp}}|", label, cent_axis).c_str(),
+                                         m_bins_cent, m_cent_low, m_cent_high, m_bins_dphi, -std::numbers::pi / 2, std::numbers::pi / 2);
+          h.h2DphiQw_tw[ip]->Sumw2();
+        }
       }
     }
   }
@@ -521,13 +915,13 @@ void JetV2::init_hists()
   std::cout << std::format("Booked {} histograms\n", m_hists_all.size());
 }
 
-// The n = 2 Q vectors of both arms, flattened and raw; false if a vector is missing or not finite
+// The n = 2 Q vectors of both arms, flattened, recentered and raw; false if a vector is missing or not finite
 bool JetV2::read_q()
 {
   const auto &ed = m_event_data;
   for (size_t ia = 0; ia < N_ARMS; ++ia)
   {
-    for (const auto *v : {ed.qx[ia], ed.qy[ia], ed.qx_raw[ia], ed.qy_raw[ia]})
+    for (const auto *v : {ed.qx[ia], ed.qy[ia], ed.qx_rec[ia], ed.qy_rec[ia], ed.qx_raw[ia], ed.qy_raw[ia]})
     {
       if (v == nullptr || v->size() <= m_q_index_n2 || !std::isfinite((*v)[m_q_index_n2]))
       {
@@ -535,6 +929,7 @@ bool JetV2::read_q()
       }
     }
     m_q[ia] = {(*ed.qx[ia])[m_q_index_n2], (*ed.qy[ia])[m_q_index_n2]};
+    m_q_rec[ia] = {(*ed.qx_rec[ia])[m_q_index_n2], (*ed.qy_rec[ia])[m_q_index_n2]};
     m_q_raw[ia] = {(*ed.qx_raw[ia])[m_q_index_n2], (*ed.qy_raw[ia])[m_q_index_n2]};
   }
   return true;
@@ -554,29 +949,31 @@ void JetV2::check_run() const
   }
 }
 
-void JetV2::fill_event(bool ffail)
+// Seeds and calo v2 of the iter subtraction, flow failure or not, before the calo v2 cut
+void JetV2::fill_event_qa(bool ffail)
 {
   const auto &ed = m_event_data;
-  const double cent = ed.centrality;
+  m_h2SeedsCent[ffail ? 1 : 0]->Fill(ed.centrality, ed.seeds);
+  m_h2CaloV2Cent[ffail ? 1 : 0]->Fill(ed.centrality, ed.calo_v2);
+}
+
+// The event profiles of the selected events
+void JetV2::fill_event()
+{
+  const double cent = m_event_data.centrality;
   const QVec &s = m_q[SOUTH];
   const QVec &n = m_q[NORTH];
-  const double qsqn_re = s.x * n.x + s.y * n.y;
-
-  m_h2SeedsCent[ffail ? 1 : 0]->Fill(cent, ed.seeds);
-  m_h2CaloV2Cent[ffail ? 1 : 0]->Fill(cent, ed.calo_v2);
-
-  if (ffail)
-  {
-    m_hFlowFailCent->Fill(cent);
-    m_pQSQN_re_ffail->Fill(cent, qsqn_re);
-    return;
-  }
-
+  const QVec &sc = m_q_rec[SOUTH];
+  const QVec &nc = m_q_rec[NORTH];
   const QVec &sr = m_q_raw[SOUTH];
   const QVec &nr = m_q_raw[NORTH];
+  const double qsqn_re = s.x * n.x + s.y * n.y;
+
   m_hCentrality->Fill(cent);
   m_pQSQN_re->Fill(cent, qsqn_re);
   m_pQSQN_im->Fill(cent, s.y * n.x - s.x * n.y);
+  m_pQSQNRec_re->Fill(cent, sc.x * nc.x + sc.y * nc.y);
+  m_pQSQNRec_im->Fill(cent, sc.y * nc.x - sc.x * nc.y);
   m_pQSQNRaw_re->Fill(cent, sr.x * nr.x + sr.y * nr.y);
   m_pQSQNRaw_im->Fill(cent, sr.y * nr.x - sr.x * nr.y);
   for (size_t ia = 0; ia < N_ARMS; ++ia)
@@ -584,22 +981,63 @@ void JetV2::fill_event(bool ffail)
     m_pQ2[ia]->Fill(cent, m_q[ia].x * m_q[ia].x + m_q[ia].y * m_q[ia].y);
     m_pQx[ia]->Fill(cent, m_q[ia].x);
     m_pQy[ia]->Fill(cent, m_q[ia].y);
+    m_pQxRec[ia]->Fill(cent, m_q_rec[ia].x);
+    m_pQyRec[ia]->Fill(cent, m_q_rec[ia].y);
     m_pQxRaw[ia]->Fill(cent, m_q_raw[ia].x);
     m_pQyRaw[ia]->Fill(cent, m_q_raw[ia].y);
   }
   m_h2QSQN_re->Fill(cent, qsqn_re);
 }
 
-// Jets of one type and radius: E > 0, |eta| < eta_max, finite calibrated pT, eta and phi. In flow-failure events only the
-// iternf jets are filled (into the _ffail hists)
-void JetV2::fill_jets(size_t it, size_t ir, bool ffail)
+// The jet cuts: E > 0, |eta| < eta_max of the radius, finite calibrated pT, eta and phi
+bool JetV2::pass_jet(const JetData &jd, size_t j, size_t ir) const
+{
+  const double eta = (*jd.eta)[j];
+  return (*jd.e)[j] > 0 && std::isfinite((*jd.pt_calib)[j]) && std::isfinite(eta) && std::isfinite((*jd.phi)[j]) && std::abs(eta) < m_jet_eta_max[ir];
+}
+
+// calo_v2_iter vs the leading calibrated pT of every jet type and radius (no flow failure, before the calo v2 cut);
+// events without a jet passing the cuts are filled at m_lead_pt_no_jet
+void JetV2::fill_calo_v2_qa()
+{
+  const auto &ed = m_event_data;
+  const int ic = qa_cent_class(ed.centrality);
+  if (ic < 0)
+  {
+    return;
+  }
+  for (size_t it = 0; it < N_JET_TYPES; ++it)
+  {
+    for (size_t ir = 0; ir < m_n_radii; ++ir)
+    {
+      const JetData &jd = ed.jets[it][ir];
+      double lead = m_lead_pt_no_jet;
+      for (size_t j = 0; j < jd.pt_calib->size(); ++j)
+      {
+        if (pass_jet(jd, j, ir))
+        {
+          lead = std::max(lead, (*jd.pt_calib)[j]);
+        }
+      }
+      m_jet_hists[it][ir].h2CaloV2LeadPt[static_cast<size_t>(ic)]->Fill(lead, ed.calo_v2);
+    }
+  }
+}
+
+// Jets of one type and radius passing pass_jet, by event class:
+//   SEL    the SP hists, the QA distributions, the timing QA and the in-time copies (_tw);
+//   FFAIL  iternf only: <Re(u Q*)> and counts (_ffail);
+//   V2CUT  <Re(u Q*)> and counts (_v2cut), and their in-time copies (_v2cut_tw).
+void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
 {
   const JetData &jd = m_event_data.jets[it][ir];
   JetHists &h = m_jet_hists[it][ir];
   const double cent = m_event_data.centrality;
+  const int iqc = qa_cent_class(cent);
 
   const size_t n_jets = jd.pt_calib->size();
-  if (jd.e->size() != n_jets || jd.eta->size() != n_jets || jd.phi->size() != n_jets)
+  if (jd.e->size() != n_jets || jd.eta->size() != n_jets || jd.phi->size() != n_jets ||
+      (m_has_timing && (jd.t->size() != n_jets || jd.ohcal_frac->size() != n_jets)))
   {
     throw std::runtime_error(std::format("Jet vectors of {}_{} differ in size (run {} event {})", m_jet_tag[it], m_radius_tag[ir],
                                          m_event_data.run, m_event_data.event));
@@ -607,20 +1045,19 @@ void JetV2::fill_jets(size_t it, size_t ir, bool ffail)
 
   for (size_t j = 0; j < n_jets; ++j)
   {
-    const double pt = (*jd.pt_calib)[j];
-    const double e = (*jd.e)[j];
-    const double eta = (*jd.eta)[j];
-    const double phi = (*jd.phi)[j];
-    if (!(e > 0) || !std::isfinite(pt) || !std::isfinite(eta) || !std::isfinite(phi) || !(std::abs(eta) < m_jet_eta_max[ir]))
+    if (!pass_jet(jd, j, ir))
     {
       continue;
     }
+    const double pt = (*jd.pt_calib)[j];
+    const double eta = (*jd.eta)[j];
+    const double phi = (*jd.phi)[j];
 
     const size_t ih = (eta > 0) ? ETAPOS : ETANEG;
     const double ux = std::cos(2 * phi);
     const double uy = std::sin(2 * phi);
 
-    if (ffail)
+    if (cls == FFAIL)
     {
       for (size_t ia = 0; ia < N_ARMS; ++ia)
       {
@@ -630,17 +1067,70 @@ void JetV2::fill_jets(size_t it, size_t ir, bool ffail)
       continue;
     }
 
+    // in time: t_corr finite and inside the window of the radius
+    const double tc = m_has_timing ? time_corr(ir, jd, j) : std::numeric_limits<double>::quiet_NaN();
+    const bool in_time = m_has_timing && std::isfinite(tc) && tc >= m_timing[ir].t_lo && tc <= m_timing[ir].t_hi;
+
+    if (cls == V2CUT)
+    {
+      for (size_t ia = 0; ia < N_ARMS; ++ia)
+      {
+        const double re = ux * m_q[ia].x + uy * m_q[ia].y;
+        h.p2uQ_re_v2cut[ih][ia]->Fill(cent, pt, re);
+        if (in_time)
+        {
+          h.p2uQ_re_v2cut_tw[ih][ia]->Fill(cent, pt, re);
+        }
+      }
+      h.h2JetPtCent_v2cut[ih]->Fill(cent, pt);
+      if (in_time)
+      {
+        h.h2JetPtCent_v2cut_tw[ih]->Fill(cent, pt);
+      }
+      continue;
+    }
+
     for (size_t ia = 0; ia < N_ARMS; ++ia)
     {
       const QVec &q = m_q[ia];
+      const QVec &qc = m_q_rec[ia];
       const QVec &qr = m_q_raw[ia];
-      h.p2uQ_re[ih][ia]->Fill(cent, pt, ux * q.x + uy * q.y);
-      h.p2uQ_im[ih][ia]->Fill(cent, pt, uy * q.x - ux * q.y);
+      const double re = ux * q.x + uy * q.y;
+      const double im = uy * q.x - ux * q.y;
+      const double rec = ux * qc.x + uy * qc.y;
+      h.p2uQ_re[ih][ia]->Fill(cent, pt, re);
+      h.p2uQ_im[ih][ia]->Fill(cent, pt, im);
+      h.p2uQRec_re[ih][ia]->Fill(cent, pt, rec);
       h.p2uQRaw_re[ih][ia]->Fill(cent, pt, ux * qr.x + uy * qr.y);
+      if (in_time)
+      {
+        h.p2uQ_re_tw[ih][ia]->Fill(cent, pt, re);
+        h.p2uQ_im_tw[ih][ia]->Fill(cent, pt, im);
+        h.p2uQRec_re_tw[ih][ia]->Fill(cent, pt, rec);
+      }
     }
     h.p2ux[ih]->Fill(cent, pt, ux);
     h.p2uy[ih]->Fill(cent, pt, uy);
     h.h2JetPtCent[ih]->Fill(cent, pt);
+    if (in_time)
+    {
+      h.p2ux_tw[ih]->Fill(cent, pt, ux);
+      h.p2uy_tw[ih]->Fill(cent, pt, uy);
+      h.h2JetPtCent_tw[ih]->Fill(cent, pt);
+    }
+
+    // timing QA
+    if (m_has_timing)
+    {
+      if (!std::isfinite(tc))
+      {
+        h.hTimeNaNPt->Fill(pt);
+      }
+      else if (iqc >= 0)
+      {
+        h.h2TimeCorrPt[static_cast<size_t>(iqc)]->Fill(pt, tc);
+      }
+    }
 
     // QA distributions with the opposite-hemisphere arm
     const int ip = dist_pt_class(pt);
@@ -653,7 +1143,12 @@ void JetV2::fill_jets(size_t it, size_t ir, bool ffail)
       if (q_mag > 0)
       {
         const double psi = std::atan2(q.y, q.x) / 2;
-        h.h2DphiQw[ipc]->Fill(cent, std::remainder(phi - psi, std::numbers::pi), q_mag);
+        const double dphi = std::remainder(phi - psi, std::numbers::pi);
+        h.h2DphiQw[ipc]->Fill(cent, dphi, q_mag);
+        if (in_time)
+        {
+          h.h2DphiQw_tw[ipc]->Fill(cent, dphi, q_mag);
+        }
       }
     }
   }
@@ -709,23 +1204,40 @@ void JetV2::process_events()
     }
     m_hEvent->Fill(EP);
 
+    // flow failure: iternf jets into the _ffail hists
     const bool ffail = ed.is_flow_failure;
-    fill_event(ffail);
+    fill_event_qa(ffail);
     if (ffail)
     {
+      m_hFlowFailCent->Fill(cent);
+      m_pQSQN_re_ffail->Fill(cent, m_q[SOUTH].x * m_q[NORTH].x + m_q[SOUTH].y * m_q[NORTH].y);
       for (size_t ir = 0; ir < m_n_radii; ++ir)
       {
-        fill_jets(ITERNF, ir, true);
+        fill_jets(ITERNF, ir, FFAIL);
       }
       continue;
     }
     m_hEvent->Fill(NO_FLOW_FAIL);
 
+    // calo v2 cut (NaN is cut): both jet types into the _v2cut hists
+    fill_calo_v2_qa();
+    const EvClass cls = (m_calo_v2_max > 0 && !(std::abs(ed.calo_v2) < m_calo_v2_max)) ? V2CUT : SEL;
+    if (cls == V2CUT)
+    {
+      m_hCaloV2CutCent->Fill(cent);
+      m_pQSQN_re_v2cut->Fill(cent, m_q[SOUTH].x * m_q[NORTH].x + m_q[SOUTH].y * m_q[NORTH].y);
+    }
+    else
+    {
+      m_hEvent->Fill(CALO_V2);
+      fill_event();
+    }
+
     for (size_t it = 0; it < N_JET_TYPES; ++it)
     {
       for (size_t ir = 0; ir < m_n_radii; ++ir)
       {
-        fill_jets(it, ir, false);
+        fill_jets(it, ir, cls);
       }
     }
   }
@@ -763,9 +1275,10 @@ int main(int argc, const char *const argv[])
   gROOT->SetBatch(true);
   TH1::AddDirectory(false);
 
-  if (argc < 3 || argc > 6)
+  if (argc < 3 || argc > 9)
   {
-    std::cout << "Usage: " << argv[0] << " input_file calo_mbd_file [events] [output_directory] [sigma_cut]" << std::endl;
+    std::cout << "Usage: " << argv[0]
+              << " input_file calo_mbd_file [events] [output_directory] [sigma_cut] [calo_v2_max] [timing_corr_file] [timing_window_file]" << std::endl;
     return 1;
   }
 
@@ -775,6 +1288,9 @@ int main(int argc, const char *const argv[])
   const long long events = (argc >= ctr + 1) ? std::atoll(argv[ctr++]) : 0;
   const std::string output_dir = (argc >= ctr + 1) ? argv[ctr++] : ".";
   const double sigma_cut = (argc >= ctr + 1) ? std::stod(argv[ctr++]) : 3.5;
+  const double calo_v2_max = (argc >= ctr + 1) ? std::stod(argv[ctr++]) : 0.48;
+  const std::string timing_corr_file = (argc >= ctr + 1) ? argv[ctr++] : "none";
+  const std::string timing_window_file = (argc >= ctr + 1) ? argv[ctr++] : "none";
 
   std::cout << std::format("{:#<20}\n", "");
   std::cout << std::format("Run Params\n");
@@ -783,12 +1299,17 @@ int main(int argc, const char *const argv[])
   std::cout << std::format("Events: {}\n", events);
   std::cout << std::format("Output Dir: {}\n", output_dir);
   std::cout << std::format("Sigma Cut: {:.2f}\n", sigma_cut);
+  std::cout << std::format("Calo v2 Max: {}\n", calo_v2_max > 0 ? std::format("{:g}", calo_v2_max) : std::string("no cut"));
+  std::cout << std::format("Timing Correction File: {}\n", timing_corr_file);
+  std::cout << std::format("Timing Window File: {}\n", timing_window_file);
   std::cout << std::format("{:#<20}\n", "");
 
   try
   {
     JetV2 analysis(input_file, calo_mbd_file, events, output_dir);
     analysis.set_sigma_cut(sigma_cut);
+    analysis.set_calo_v2_max(calo_v2_max);
+    analysis.set_timing_files(timing_corr_file, timing_window_file);
     analysis.run();
   }
   catch (const std::exception &e)

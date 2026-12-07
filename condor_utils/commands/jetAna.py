@@ -76,6 +76,12 @@ def run_jet_jobs(args, version):
             manager.add_file_to_check(args.timing_corr_file)
     elif version == "jetV2":
         manager.add_file_to_check(args.calo_mbd_list)
+        if bool(args.timing_corr_file) != bool(args.timing_window_file):
+            manager.logger.critical("The timing cut needs both --timing-corr-file and --timing-window-file")
+            sys.exit(1)
+        for timing_file in (args.timing_corr_file, args.timing_window_file):
+            if timing_file:
+                manager.add_file_to_check(timing_file)
     elif version == "jetJES":
         # MC without a data run (p+p, HIJING embedded, MB HIJING) has no Calo-MBD selection
         mc_only = args.pp or args.hijing or args.mb
@@ -126,6 +132,9 @@ def run_jet_jobs(args, version):
         del init_log['Jet pT Min']
         init_log['Calo-MBD List'] = Path(args.calo_mbd_list).resolve()
         init_log['Sigma Cut'] = args.sigma_cut
+        init_log['Calo v2 Max (both jet types)'] = args.calo_v2_max if args.calo_v2_max > 0 else "no cut"
+        init_log['Timing Correction File'] = Path(args.timing_corr_file).resolve() if args.timing_corr_file else "Not Provided (no timing cut hists)"
+        init_log['Timing Window File'] = Path(args.timing_window_file).resolve() if args.timing_window_file else "Not Provided (no timing cut hists)"
     elif version == "jetJES":
         # the jet pT is not cut on, the response is filled for every matched truth jet
         del init_log['Jet pT Min']
@@ -250,7 +259,9 @@ def run_jet_jobs(args, version):
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.jet_pt_raw_min} {args.sigma_cut} {args.pt_sub_min_r02} {args.pt_sub_min_r03} {timing_corr} {args.jet_type} {args.calo_v2_max}"
         queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
     elif version == "jetV2":
-        arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.sigma_cut}"
+        # the timing files are read in place by the jobs: pass absolute paths
+        timing_files = " ".join(str(Path(f).resolve()) if f else "none" for f in (args.timing_corr_file, args.timing_window_file))
+        arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.sigma_cut} {args.calo_v2_max} {timing_files}"
         queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
     elif version == "jetJES":
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output $(lead_truth_pt_min) $(lead_truth_pt_max) {args.sigma_cut} $(sample) {jes_mode(args)} {args.dump_pt_min}"
@@ -324,6 +335,9 @@ def setup_jetAna_subparsers(subparsers):
     add_build_args(jetV2)
     jetV2.add_argument('-i2', '--calo-mbd-list', '--event-qa-list', dest='calo_mbd_list', type=str, required=True, help='List of Calo-MBD / Event QA files (one <run>.root per run).')
     jetV2.add_argument('--sigma-cut', type=float, default=3.5, help='Calo-MBD consistency cut in sigma. Default: 3.5')
+    jetV2.add_argument('--calo-v2-max', type=float, default=0.48, help='Skip events with |calo_v2_iter| >= this, for both jet types (the cut events fill the _v2cut hists). <= 0: no cut. Default: %(default)s')
+    jetV2.add_argument('--timing-corr-file', type=str, default=None, help='Jet timing correction f(x): one 0-60%% row per radius (files/calib/timing_dijet_fit_iter.csv). Needs --timing-window-file; together they fill the in-time (_tw) hists. (Optional)')
+    jetV2.add_argument('--timing-window-file', type=str, default=None, help='Jet timing windows; the single window per radius (pt_lo = pt_hi = -1) is used (files/calib/timing_window_dijet_iter.csv). Needs --timing-corr-file. (Optional)')
     # Jet-V2 links only ROOT, so the worker needs no local install (--myinstall PATH still overrides)
     jetV2.set_defaults(func=jetV2_jobs, myinstall='none')
     for action in jetV2._actions:  # pylint: disable=protected-access

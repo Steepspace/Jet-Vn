@@ -17,11 +17,15 @@ if [[ "$myinstall" != "none" ]]; then
 fi
 
 # Jet v2 scalar product (tasks/jet-v2-sp.md): Jet-V2 input_file calo_mbd_file [events] [output_dir] [sigma_cut]
+# [calo_v2_max] [timing_corr_file] [timing_window_file]; the timing files are read in place (absolute paths or "none")
 jetAna_bin=${1}
 input=${2}
 input_calo_mbd=${3}
 submitDir=${4}
 sigma_cut=${5:-3.5}
+calo_v2_max=${6:-0.48}
+timing_corr_file=${7:-none}
+timing_window_file=${8:-none}
 
 # extract runnumber from file name
 file=$(basename "$input")
@@ -79,7 +83,7 @@ printenv
 mkdir -p "$run"
 
 echo "Starting Jet-V2 binary at $(date) on $(hostname)"
-$jetAna_bin "$input_file" "$input_calo_mbd_file" 0 "$run" "$sigma_cut"
+$jetAna_bin "$input_file" "$input_calo_mbd_file" 0 "$run" "$sigma_cut" "$calo_v2_max" "$timing_corr_file" "$timing_window_file"
 
 bin_exit=$?
 if [ $bin_exit -ne 0 ]; then
