@@ -1,0 +1,4 @@
+# t_corr = t - t0 - f(clamp(x, x_lo, x_hi)), f = sum_i c_i x^i; quartic fitted to the dijet leading-jet profile <t - t0> vs x (T1 of plot_jet_dijet_timing.py), 0-60%, all pT_lead; iter jets; input /sphenix/user/anarde/sEPD-Study/jetDijet/12-06-26-v2/test.list
+radius,cent_lo,cent_hi,x_lo,x_hi,c0,c1,c2,c3,c4
+r02,0,60,-0.075,1.075,-0.7321413837,-1.409772796,-9.453106786,9.261396314,-3.64287978
+r03,0,60,-0.075,0.925,-0.7115796393,-0.5036981365,-8.090608295,4.369984456,-0.6453179845
