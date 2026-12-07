@@ -21,49 +21,49 @@ Method (tasks/jet-v2-sp.md, "Combining in the plot script"):
 
 Outputs, under --output-dir (pt<X>: the threshold of --threshold, unless the plot scans it). The V, N, C and D2 plots
 are made for both jet selections; the in-time version has the suffix _tw (C1_tw without the raw level):
-  Q/Q1_res_levels.png         <Re(Q_S Q_N*)> vs centrality (1% bins) at the raw, recentered and flattened levels
-  Q/Q1_arm_scale.png          <|Q_S|^2>, <|Q_N|^2> and their ratio
-  Q/Q2_res_imag.png           Im/Re of <Q_S Q_N*> and its phase (the S-N event-plane rotation), recentered and flattened
-  Q/Q2_jet_u_<r>.png          <cos 2phi>, <sin 2phi> of the jets vs pT_calib, 0-60%
-  Q/Q2_imag_v2_<r>_pt<X>.png  Im<u Q_opp*> / sqrt(<Q_S Q_N*>) against the real v2
-  Q/Q2_ep_status.png          ep_status fractions per 1% bin
-  Q/Q2_runs_q.png             per run: <Q_raw> and <Q> (flattened) of each arm, 0-60%
-  Q/Q2_runs_res.png           per run: <Q_S Q_N*> (20-40%), its phase and <|Q_S|^2>/<|Q_N|^2> (0-60%)
-  F/F1_failure_events.png     flow-failure fraction of events vs centrality and per run
-  F/F1_failure_jets_<r>.png   fraction of the iternf jets in flow-failure events per class and threshold
-  F/F1_seeds_calov2.png       seeds_iter and calo_v2_iter, failed vs OK events
-  F/F2_iternf_ffail_<r>_pt<X>.png   iternf v2 with and without the flow-failure events
-  V/V1_<r>_pt<X>.png          v2{SP} vs centrality, iter vs iternf, and iter - iternf
-  V/V1_hemi_<j>_<r>_pt<X>.png v2 of the eta > 0 and eta < 0 jets, their average and sqrt(v2^{eta>0} v2^{eta<0})
-  V/V2_<r>_thresholds.png     V1 for every threshold of the scan
-  V/V3_<r>_ptbins.png         v2 vs pT_calib (exclusive bins) per 20% class
-  V/V4_<r>.png                v2 and its jackknife error vs threshold per 20% class
-  N/N1_<j>_<r>_pt<X>.png      same- vs opposite-hemisphere v2 and the difference (non-flow)
-  C/C1_levels_<j>_<r>_pt<X>.png v2 at the raw, recentered and flattened Q levels
-  D/D1_qsqn.png               Re(Q_S Q_N*) distributions per 10% class with the exact means
-  D/D1_uq_<j>_<r>.png         Re(u Q_opp*) distributions per pT class and 20% class with the exact means
-  D/D2_dphi_<j>_<r>.png       |Q_opp|-weighted phi_jet - Psi_opp per pT class and 20% class, with the Fourier fit
-  D/D2_terms_<j>_<r>.png      the fit coefficients vs pT: c2 fit / c2 SP (= 1 by construction), s2, c4, s4, c6, chi2/ndf
-  csv/d2_fits.csv             every D2 fit
-  R/R1_runs_<r>.png           per-run v2 (>= 10 GeV, 0-20%) with the nominal and the run's own resolution; central share
-  R/R2_corr_<r>.png           per-run iternf v2: 0-20% vs the central share and the run's resolution; 20-40% (normal-band
-                              runs) vs the jets per event, and the jets per event vs run
-  R/R3_jk_<r>.png             jackknife / naive error and v2(run res.) / v2(nominal) - 1 vs threshold
-  T/T1_<r>_pt<X>.png          v2 vs centrality, all jets vs in-time jets, and in time - all
-  T/T2_<r>.png                v2 vs threshold per 20% class, all and in time, and flow - no flow for both
-  T/T3_kept_<r>.png           in-time fraction of the jets vs pT_calib per 20% class (selected and calo v2 cut events)
-  T/T4_tcorr_<r>.png          t - t0 - f(x) per pT class and 20% class, with the window
-  W/W1_calo_v2.png            calo v2 (flow subtraction): cut fraction per 1% bin, distributions per 10% class, per run
-  W/W2_leadpt_<r>.png         calo v2 vs leading-jet pT_calib per jet type and 20% class (before the cut)
-  W/W2_cutfrac_<r>.png        fraction of events cut vs leading-jet pT_calib per 20% class
-  W/W3_cutjets_<r>.png        jets of the cut events / all jets vs threshold per 20% class, all and in time
-  W/W4_<r>_pt<X>[_tw].png     v2 with and without the cut events
-  csv/v2.csv                  every v2 (jet, radius, jet selection, level, pairing, flow-failure / calo v2 cut events,
-                              res. normalization, pT, class)
-  csv/resolution.csv          the event terms per 1% bin and 10% class
-  csv/runs.csv                per run: events, the f4a event count, luminosity, group, <Q_S Q_N*>, phase
-  csv/timing_kept.csv         jets, all and in time, per jet, radius, 20% class and pT bin (selected events)
-  csv/calo_v2_cut_jets.csv    jets of the selected and of the cut events, all and in time, per class and threshold
+  q_vectors/Q1_res_levels.png                 <Re(Q_S Q_N*)> vs centrality (1% bins) at the raw, recentered and flattened levels
+  q_vectors/Q1_arm_scale.png                  <|Q_S|^2>, <|Q_N|^2> and their ratio
+  q_vectors/Q2_res_imag.png                   Im/Re of <Q_S Q_N*> and its phase (the S-N event-plane rotation), recentered and flattened
+  q_vectors/Q2_jet_u_<r>.png                  <cos 2phi>, <sin 2phi> of the jets vs pT_calib, 0-60%
+  q_vectors/Q2_imag_v2_<r>_pt<X>.png          Im<u Q_opp*> / sqrt(<Q_S Q_N*>) against the real v2
+  q_vectors/Q2_ep_status.png                  ep_status fractions per 1% bin
+  q_vectors/Q2_runs_q.png                     per run: <Q_raw> and <Q> (flattened) of each arm, 0-60%
+  q_vectors/Q2_runs_res.png                   per run: <Q_S Q_N*> (20-40%), its phase and <|Q_S|^2>/<|Q_N|^2> (0-60%)
+  flow_failure/F1_failure_events.png          flow-failure fraction of events vs centrality and per run
+  flow_failure/F1_failure_jets_<r>.png        fraction of the iternf jets in flow-failure events per class and threshold
+  flow_failure/F1_seeds_calov2.png            seeds_iter and calo_v2_iter, failed vs OK events
+  flow_failure/F2_iternf_ffail_<r>_pt<X>.png  iternf v2 with and without the flow-failure events
+  v2/V1_<r>_pt<X>.png                         v2{SP} vs centrality, iter vs iternf, and iter - iternf
+  v2/V1_hemi_<j>_<r>_pt<X>.png                v2 of the eta > 0 and eta < 0 jets, their average and sqrt(v2^{eta>0} v2^{eta<0})
+  v2/V2_<r>_thresholds.png                    V1 for every threshold of the scan
+  v2/V3_<r>_ptbins.png                        v2 vs pT_calib (exclusive bins) per 20% class
+  v2/V4_<r>.png                               v2 and its jackknife error vs threshold per 20% class
+  nonflow/N1_<j>_<r>_pt<X>.png                same- vs opposite-hemisphere v2 and the difference (non-flow)
+  q_levels/C1_levels_<j>_<r>_pt<X>.png        v2 at the raw, recentered and flattened Q levels
+  distributions/D1_qsqn.png                   Re(Q_S Q_N*) distributions per 10% class with the exact means
+  distributions/D1_uq_<j>_<r>.png             Re(u Q_opp*) distributions per pT class and 20% class with the exact means
+  distributions/D2_dphi_<j>_<r>.png           |Q_opp|-weighted phi_jet - Psi_opp per pT class and 20% class, with the Fourier fit
+  distributions/D2_terms_<j>_<r>.png          the fit coefficients vs pT: c2 fit / c2 SP (= 1 by construction), s2, c4, s4, c6, chi2/ndf
+  csv/d2_fits.csv                             every D2 fit
+  run_groups/R1_runs_<r>.png                  per-run v2 (>= 10 GeV, 0-20%) with the nominal and the run's own resolution; central share
+  run_groups/R2_corr_<r>.png                  per-run iternf v2: 0-20% vs the central share and the run's resolution; 20-40% (normal-band
+                                              runs) vs the jets per event, and the jets per event vs run
+  run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(run res.) / v2(nominal) - 1 vs threshold
+  timing_cut/T1_<r>_pt<X>.png                 v2 vs centrality, all jets vs in-time jets, and in time - all
+  timing_cut/T2_<r>.png                       v2 vs threshold per 20% class, all and in time, and flow - no flow for both
+  timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib per 20% class (selected and calo v2 cut events)
+  timing_cut/T4_tcorr_<r>.png                 t - t0 - f(x) per pT class and 20% class, with the window
+  calo_v2_cut/W1_calo_v2.png                  calo v2 (flow subtraction): cut fraction per 1% bin, distributions per 10% class, per run
+  calo_v2_cut/W2_leadpt_<r>.png               calo v2 vs leading-jet pT_calib per jet type and 20% class (before the cut)
+  calo_v2_cut/W2_cutfrac_<r>.png              fraction of events cut vs leading-jet pT_calib per 20% class
+  calo_v2_cut/W3_cutjets_<r>.png              jets of the cut events / all jets vs threshold per 20% class, all and in time
+  calo_v2_cut/W4_<r>_pt<X>[_tw].png           v2 with and without the cut events
+  csv/v2.csv                                  every v2 (jet, radius, jet selection, level, pairing, flow-failure / calo v2 cut events,
+                                              res. normalization, pT, class)
+  csv/resolution.csv                          the event terms per 1% bin and 10% class
+  csv/runs.csv                                per run: events, the f4a event count, luminosity, group, <Q_S Q_N*>, phase
+  csv/timing_kept.csv                         jets, all and in time, per jet, radius, 20% class and pT bin (selected events)
+  csv/calo_v2_cut_jets.csv                    jets of the selected and of the cut events, all and in time, per class and threshold
 """
 
 import argparse
@@ -645,7 +645,7 @@ def plot_q1(c):
     axr.set_ylim(-0.5, 1.5)
     finish_cent(ax, axr)
     axr.axhline(1, color="gray", linestyle="--")
-    c.save(fig, "Q/Q1_res_levels.png")
+    c.save(fig, "q_vectors/Q1_res_levels.png")
 
     fig, ax, axr = ratio_fig()
     m = {}
@@ -667,7 +667,7 @@ def plot_q1(c):
     lo = np.nanmin(v)
     hi = np.nanmax(v)
     axr.set_ylim(min(0.9, lo - 0.02), max(1.1, hi + 0.02))
-    c.save(fig, "Q/Q1_arm_scale.png")
+    c.save(fig, "q_vectors/Q1_arm_scale.png")
 
 
 def plot_q2_res_imag(c):
@@ -692,7 +692,7 @@ def plot_q2_res_imag(c):
     axr.set_ylabel(r"Phase $2(\Psi_{S} - \Psi_{N})$", fontsize=14)
     axr.set_ylim(0, 0.15)
     finish_cent(ax, axr)
-    c.save(fig, "Q/Q2_res_imag.png")
+    c.save(fig, "q_vectors/Q2_res_imag.png")
 
 
 def plot_q2_jet_u(c, r):
@@ -723,7 +723,7 @@ def plot_q2_jet_u(c, r):
     c.header(axs[0], r)
     axs[1].set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV] (last bin $\geq 100$)")
     axs[1].set_xlim(10, 130)
-    c.save(fig, f"Q/Q2_jet_u_{r}.png")
+    c.save(fig, f"q_vectors/Q2_jet_u_{r}.png")
 
 
 def plot_q2_imag_v2(c, r):
@@ -748,7 +748,7 @@ def plot_q2_imag_v2(c, r):
     axr.set_ylabel(r"Im / $\sigma$", fontsize=15)
     axr.set_ylim(-4, 4)
     finish_cent(ax, axr)
-    c.save(fig, f"Q/Q2_imag_v2_{r}_pt{c.thr}.png")
+    c.save(fig, f"q_vectors/Q2_imag_v2_{r}_pt{c.thr}.png")
 
 
 def plot_q2_ep_status(c):
@@ -777,7 +777,7 @@ def plot_q2_ep_status(c):
     c.header(ax)
     finish_cent(ax, None)
     ax.set_ylim(ax.get_ylim()[0], ax.get_ylim()[1] * 50)
-    c.save(fig, "Q/Q2_ep_status.png")
+    c.save(fig, "q_vectors/Q2_ep_status.png")
 
 
 def run_means(ev, row):
@@ -801,7 +801,7 @@ def plot_q2_runs(c):
         ax.legend(loc="upper right", fontsize=12, frameon=False, ncol=2, markerscale=4)
     c.header(axs[0])
     axs[1].set_xlabel("Run")
-    c.save(fig, "Q/Q2_runs_q.png")
+    c.save(fig, "q_vectors/Q2_runs_q.png")
 
     fig, axs = plt.subplots(3, 1, figsize=(13, 12), sharex=True, gridspec_kw={"hspace": 0.06})
     i20 = slice(20, 40)
@@ -829,7 +829,7 @@ def plot_q2_runs(c):
     axs[2].set_ylabel(r"$\langle |Q_{S}|^{2} \rangle / \langle |Q_{N}|^{2} \rangle$, 0-60%", fontsize=15)
     axs[2].set_xlabel("Run")
     c.header(axs[0])
-    c.save(fig, "Q/Q2_runs_res.png")
+    c.save(fig, "q_vectors/Q2_runs_res.png")
 
 
 # F: flow-failure events
@@ -857,7 +857,7 @@ def plot_f1(c):
     axs[1].set_yscale("symlog", linthresh=1e-5)
     axs[1].set_xlabel("Run")
     axs[1].set_ylabel("Flow-failure fraction, 0-60%")
-    c.save(fig, "F/F1_failure_events.png")
+    c.save(fig, "flow_failure/F1_failure_events.png")
 
     for r in RADII:
         fig, ax = plt.subplots(figsize=(11, 8))
@@ -878,7 +878,7 @@ def plot_f1(c):
         finish_cent(ax, None)
         ax.set_ylim(ax.get_ylim()[0], ax.get_ylim()[1] * 30)
         c.header(ax, r)
-        c.save(fig, f"F/F1_failure_jets_{r}.png")
+        c.save(fig, f"flow_failure/F1_failure_jets_{r}.png")
 
     lay, s = c.inputs["layout"], c.inputs["sums"]
     fig, axs = plt.subplots(1, 2, figsize=(18, 8))
@@ -899,7 +899,7 @@ def plot_f1(c):
         c.header(ax)
     axs[0].set_xlim(0, 200)
     fig.subplots_adjust(wspace=0.25)
-    save_fig(fig, c.out / "F/F1_seeds_calov2.png", c.save_pdf)
+    save_fig(fig, c.out / "flow_failure/F1_seeds_calov2.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -924,7 +924,7 @@ def plot_f2(c, r):
     c.header(ax, r)
     axr.set_ylabel("With - without", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"F/F2_iternf_ffail_{r}_pt{c.thr}.png")
+    c.save(fig, f"flow_failure/F2_iternf_ffail_{r}_pt{c.thr}.png")
 
 
 # V: v2{SP}
@@ -955,7 +955,7 @@ def plot_v1(c, r):
     c.header(ax, r)
     axr.set_ylabel("Flow - no flow", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"V/V1_{r}_pt{c.thr}{c.sfx}.png")
+    c.save(fig, f"v2/V1_{r}_pt{c.thr}{c.sfx}.png")
 
 
 def plot_v1_hemi(c, j, r):
@@ -978,7 +978,7 @@ def plot_v1_hemi(c, j, r):
     c.header(ax, r)
     axr.set_ylabel(r"$v_{2}^{\eta>0} - v_{2}^{\eta<0}$", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"V/V1_hemi_{j}_{r}_pt{c.thr}{c.sfx}.png")
+    c.save(fig, f"v2/V1_hemi_{j}_{r}_pt{c.thr}{c.sfx}.png")
 
 
 def plot_v2_thresholds(c, r):
@@ -1000,7 +1000,7 @@ def plot_v2_thresholds(c, r):
                    transform=axs[1, 0].transAxes, fontsize=12, va="top")
     c.header(axs[0, 2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.07, top=0.95)
-    save_fig(fig, c.out / f"V/V2_{r}_thresholds{c.sfx}.png", c.save_pdf)
+    save_fig(fig, c.out / f"v2/V2_{r}_thresholds{c.sfx}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1031,7 +1031,7 @@ def plot_v3(c, r):
                 transform=axs[1].transAxes, fontsize=12, va="top", ha="right")
     c.header(axs[2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.93)
-    save_fig(fig, c.out / f"V/V3_{r}_ptbins{c.sfx}.png", c.save_pdf)
+    save_fig(fig, c.out / f"v2/V3_{r}_ptbins{c.sfx}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1063,7 +1063,7 @@ def plot_v4(c, r):
     axs[1, 2].legend(loc="upper left", fontsize=11, frameon=False)
     c.header(axs[0, 2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.08, top=0.95)
-    save_fig(fig, c.out / f"V/V4_{r}{c.sfx}.png", c.save_pdf)
+    save_fig(fig, c.out / f"v2/V4_{r}{c.sfx}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1090,7 +1090,7 @@ def plot_n1(c, j, r):
     c.header(ax, r)
     axr.set_ylabel("Same - opposite", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"N/N1_{j}_{r}_pt{c.thr}{c.sfx}.png")
+    c.save(fig, f"nonflow/N1_{j}_{r}_pt{c.thr}{c.sfx}.png")
 
 
 def plot_c1(c, j, r):
@@ -1115,7 +1115,7 @@ def plot_c1(c, j, r):
     finish_cent(ax, axr)
     axr.axhline(1, color="gray", linestyle="--")
     axr.set_ylim(0.8, 1.2)
-    c.save(fig, f"C/C1_levels_{j}_{r}_pt{c.thr}{c.sfx}.png")
+    c.save(fig, f"q_levels/C1_levels_{j}_{r}_pt{c.thr}{c.sfx}.png")
 
 
 # D1: distributions
@@ -1144,7 +1144,7 @@ def plot_d1(c):
         c.header(ax)
     axs[0].legend(loc="upper right", fontsize=12, frameon=False)
     axs[1].text(0.04, 0.96, "Dashed: exact mean (profile)", transform=axs[1].transAxes, va="top", fontsize=14)
-    save_fig(fig, c.out / "D/D1_qsqn.png", c.save_pdf)
+    save_fig(fig, c.out / "distributions/D1_qsqn.png", c.save_pdf)
     plt.close(fig)
 
     edges = lay["uq_edges"]
@@ -1173,7 +1173,7 @@ def plot_d1(c):
                                                     SP_LINE, "Dashed: exact mean (profile)"]),
                               transform=axs.flat[-1].transAxes, va="top", fontsize=14)
             fig.subplots_adjust(left=0.05, right=0.98, bottom=0.07, top=0.95)
-            save_fig(fig, c.out / f"D/D1_uq_{j}_{r}.png", c.save_pdf)
+            save_fig(fig, c.out / f"distributions/D1_uq_{j}_{r}.png", c.save_pdf)
             plt.close(fig)
 
 
@@ -1240,7 +1240,7 @@ def plot_r1(c, r):
                 transform=axs[0].transAxes, va="top", fontsize=13)
     c.header(axs[0], r)
     fig.subplots_adjust(left=0.1, right=0.97, bottom=0.07, top=0.96)
-    save_fig(fig, c.out / f"R/R1_runs_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"run_groups/R1_runs_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1282,7 +1282,7 @@ def plot_r2(c, r):
                 transform=ax.transAxes, va="top", fontsize=13)
         c.header(ax, r)
     fig.colorbar(sc, ax=axs, label="Run", pad=0.01)
-    save_fig(fig, c.out / f"R/R2_corr_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"run_groups/R2_corr_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1318,7 +1318,7 @@ def plot_r3(c, r):
     axs[0, 2].legend(loc="upper right", fontsize=12, frameon=False)
     c.header(axs[0, 2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.08, top=0.95)
-    save_fig(fig, c.out / f"R/R3_jk_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"run_groups/R3_jk_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1421,7 +1421,7 @@ def plot_d2(c, j, r):
         r"SP: $\sum \mathrm{Re}(u\,Q_{\mathrm{opp}}^{*}) / \sum |Q_{\mathrm{opp}}|$"]),
         transform=axs.flat[-1].transAxes, va="top", fontsize=14, linespacing=1.4)
     fig.subplots_adjust(left=0.05, right=0.98, bottom=0.07, top=0.95)
-    save_fig(fig, c.out / f"D/D2_dphi_{j}_{r}{c.sfx}.png", c.save_pdf)
+    save_fig(fig, c.out / f"distributions/D2_dphi_{j}_{r}{c.sfx}.png", c.save_pdf)
     plt.close(fig)
 
     # Summary vs pT: c2 fit / SP, the sin 2 term, the 4 and 6 terms, chi2 / ndf
@@ -1461,7 +1461,7 @@ def plot_d2(c, j, r):
                    weight="bold")
     c.header(axs[0, 2], r)
     fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.95)
-    save_fig(fig, c.out / f"D/D2_terms_{j}_{r}{c.sfx}.png", c.save_pdf)
+    save_fig(fig, c.out / f"distributions/D2_terms_{j}_{r}{c.sfx}.png", c.save_pdf)
     plt.close(fig)
 
     rows = []
@@ -1530,7 +1530,7 @@ def plot_t1(c, r):
     c.header(ax, r)
     axr.set_ylabel("In time - all", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"T/T1_{r}_pt{c.thr}.png")
+    c.save(fig, f"timing_cut/T1_{r}_pt{c.thr}.png")
 
 
 def plot_t2(c, r):
@@ -1562,7 +1562,7 @@ def plot_t2(c, r):
                    transform=axs[1, 1].transAxes, fontsize=11, va="bottom", ha="right")
     c.header(axs[0, 2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.08, top=0.95)
-    save_fig(fig, c.out / f"T/T2_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"timing_cut/T2_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1602,7 +1602,7 @@ def plot_t3(c, r):
                 transform=axs[1].transAxes, fontsize=13, va="bottom")
     c.header(axs[2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.93)
-    save_fig(fig, c.out / f"T/T3_kept_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"timing_cut/T3_kept_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1646,7 +1646,7 @@ def plot_t4(c, r):
     axs[0, 0].set_ylim(lo_y, hi_y * 30)
     c.header(axs[0, 2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.07, top=0.95)
-    save_fig(fig, c.out / f"T/T4_tcorr_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"timing_cut/T4_tcorr_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1706,7 +1706,7 @@ def plot_w1(c):
     axs[2].set_xlabel("Run")
     axs[2].ticklabel_format(axis="x", useOffset=False, style="plain")
     axs[2].set_ylabel("Fraction of events cut, 0-60%")
-    save_fig(fig, c.out / "W/W1_calo_v2.png", c.save_pdf)
+    save_fig(fig, c.out / "calo_v2_cut/W1_calo_v2.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1736,7 +1736,7 @@ def plot_w2(c, r):
         ax.set_ylabel(r"$v_{2}^{\mathrm{calo}}$ (flow subtraction)")
     fig.colorbar(pcm, ax=axs, label="Events", pad=0.01)
     c.header(axs[0, 2], r)
-    save_fig(fig, c.out / f"W/W2_leadpt_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"calo_v2_cut/W2_leadpt_{r}.png", c.save_pdf)
     plt.close(fig)
 
     out = v2_out(ye)
@@ -1769,7 +1769,7 @@ def plot_w2(c, r):
                 transform=axs[1].transAxes, fontsize=13, va="top")
     c.header(axs[2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.17, top=0.93)
-    save_fig(fig, c.out / f"W/W2_cutfrac_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"calo_v2_cut/W2_cutfrac_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1810,7 +1810,7 @@ def plot_w3(c, r):
                                        c.tline(r, "tw")]), transform=axs[0].transAxes, fontsize=12, va="top")
     c.header(axs[2], r)
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.93)
-    save_fig(fig, c.out / f"W/W3_cutjets_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"calo_v2_cut/W3_cutjets_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1836,7 +1836,7 @@ def plot_w4(c, r, sel):
     c.header(ax, r)
     axr.set_ylabel("With - without", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"W/W4_{r}_pt{c.thr}{SEL_SUFFIX[sel]}.png")
+    c.save(fig, f"calo_v2_cut/W4_{r}_pt{c.thr}{SEL_SUFFIX[sel]}.png")
 
 
 def write_qa_csvs(c):
@@ -1992,7 +1992,7 @@ def main():
                         help="List of Jet-V2 ROOT files named <run>.root, from jetV2/12-07-26 on (default: %(default)s)")
     parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-04-26/test.list"),
                         help="List of the f4a hist files <run>.root, for hLuminosity and the event count (default: %(default)s)")
-    parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2_12-07-26"),
+    parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2"),
                         help="Output directory (default: %(default)s)")
     parser.add_argument("-w", "--timing-window-file", type=Path, default=DEFAULT_WINDOW_FILE,
                         help="Timing window CSV of the production, for the labels only (default: %(default)s)")
