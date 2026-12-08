@@ -55,6 +55,8 @@ in-time jets have none):
   run_groups/R2_corr_<r>.png                  per-run v2: 0-20% vs the central share and the run's reference flow; 20-40% (normal-band
                                               runs) vs the jets per event, and the jets per event vs run
   run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(own ref.) / v2(nominal) - 1 vs threshold
+  distributions/D1_uq_main_<r>.png            Re(u Q_opp*) for 10-15, 30-40, 40-60 GeV with mean, RMS and a Gaussian (all jets)
+  v2/V0_terms_<r>_pt<X>.png                   the two SP terms per 10% class: numerator per eta half and reference flow
   timing_cut/T1_<r>_pt<X>.png                 v2 vs centrality, all jets vs in-time jets, and in time - all
   timing_cut/T2_<r>.png                       v2 vs threshold per 20% class, all and in time, and in time - all
   timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib per 20% class (selected and calo v2 cut events)
@@ -1181,6 +1183,88 @@ def plot_d1(c):
             plt.close(fig)
 
 
+D1_MAIN_PT = ((10, 15), (30, 40), (40, 60))
+
+
+def plot_d1_uq_main(c, r):
+    """Re(u Q_opp*) per jet for three pT classes (10-15 GeV for contrast, and the classes at the threshold), per 20% class,
+    with the exact mean, the RMS and a Gaussian of the same mean and RMS. All jets: the macro stores these for all jets only."""
+    hep.style.use("ATLAS")
+    edges = c.inputs["layout"]["uq_edges"]
+    yc, w = 0.5 * (edges[1:] + edges[:-1]), np.diff(edges)
+    cols = ("#1b9e77", "#d95f02", "#7570b3")
+    fig, axs = plt.subplots(1, 3, figsize=(22, 8), gridspec_kw={"wspace": 0.22})
+    for ax, (lo, hi) in zip(axs, D1_MAIN_PT):
+        hv = c.inputs["uq"][(MAIN, r, lo)].reshape(3, 2, -1).sum(axis=1)                # 10% -> 20% classes
+        for k, cl in enumerate(CENT20):
+            core = hv[k, 1:-1]
+            tot = core.sum()
+            if tot <= 0:
+                continue
+            num = sum(c.sp.jet_sums(MAIN, r, h, f"re_{OPP[h]}", pt_mask(lo, hi))[0][0, cl[0]:cl[1]].sum() for h in HEMIS)
+            n = sum(c.sp.jet_sums(MAIN, r, h, f"re_{OPP[h]}", pt_mask(lo, hi))[1][0, cl[0]:cl[1]].sum() for h in HEMIS)
+            mean = num / n
+            rms = np.sqrt((core * (yc - (core * yc).sum() / tot) ** 2).sum() / tot)
+            ax.stairs(core / tot / w, edges, color=cols[k], linewidth=1.8,
+                      label=f"{cl[0]}-{cl[1]}%: mean {mean * 1e3:.2f}e-3, RMS {rms:.3f}")
+            xx = np.linspace(edges[0], edges[-1], 400)
+            ax.plot(xx, np.exp(-0.5 * ((xx - mean) / rms) ** 2) / (rms * np.sqrt(2 * np.pi)), color=cols[k], lw=1, ls=":")
+            ax.axvline(mean, color=cols[k], linestyle="--", linewidth=1.2)
+        ax.set_yscale("log")
+        ax.set_ylim(1e-3, 1e5)
+        ax.set_xlim(-0.3, 0.3)
+        ax.text(0.03, 0.96, rf"${lo} \leq p_{{T}}^{{\mathrm{{calib}}}} < {hi}$ GeV", transform=ax.transAxes, va="top",
+                fontsize=18, weight="bold")
+        ax.set_xlabel(r"$\mathrm{Re}(u\, Q_{\mathrm{opp}}^{*})$ per jet", fontsize=16)
+        ax.legend(loc="upper right", fontsize=11, frameon=False)
+    axs[0].set_ylabel("Probability density")
+    axs[0].text(0.03, 0.86, "\n".join([JET_LABEL[MAIN] + f", R = {RADII[r]['r']:g}", ALL_JETS_LINE,
+                                       "Dashed: exact mean (profile)", "Dotted: Gaussian, same mean and RMS"]),
+                transform=axs[0].transAxes, va="top", fontsize=12)
+    c.header(axs[2], r)
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.13, top=0.93)
+    save_fig(fig, c.out / f"distributions/D1_uq_main_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_v0_terms(c, r):
+    """The two terms of the SP per 10% class at the threshold: the jet numerator Re<u Q_opp*> per eta half, and the
+    reference flow sqrt(Re<Q_S Q_N*>), jet-weighted over the 1% bins of the class (v2 is their ratio per 1% bin)."""
+    sp = c.sp
+    hep.style.use("ATLAS")
+    m = pt_mask(c.thr)
+    fig, axs = plt.subplots(2, 1, figsize=(11, 11), sharex=True, gridspec_kw={"hspace": 0.06})
+    res = sp.res()                                                                   # (G+1, 60)
+    sq = np.sqrt(np.where(res > 0, res, np.nan))
+    ntot, rw = 0, 0
+    for i, (h, lab, col, mk) in enumerate((("etapos", r"$\eta > 0$ jets: $\mathrm{Re}\langle u\, Q_{S}^{*} \rangle$", "#4daf4a", "o"),
+                                           ("etaneg", r"$\eta < 0$ jets: $\mathrm{Re}\langle u\, Q_{N}^{*} \rangle$", "#984ea3", "s"))):
+        s, n = sp.jet_sums(MAIN, r, h, f"re_{OPP[h]}", m, sel=c.sel)
+        num = np.stack([div(s[:, idx].sum(-1), n[:, idx].sum(-1)) for idx in cls_idx(CENT10)], axis=-1)
+        v, e = jk(num)
+        points(axs[0], CENT10, v * 1e3, e * 1e3, off=(i - 0.5) * 1.0, color=col, fmt=mk, label=lab, xerr=i == 0)
+        ntot = ntot + n
+        rw = rw + np.where(n > 0, n * np.nan_to_num(sq), 0.0)
+    ref = np.stack([div(rw[:, idx].sum(-1), ntot[:, idx].sum(-1)) for idx in cls_idx(CENT10)], axis=-1)
+    v, e = jk(ref)
+    points(axs[1], CENT10, v * 1e2, e * 1e2, color="black", xerr=True,
+           label=r"$\sqrt{\mathrm{Re}\langle Q_{S} Q_{N}^{*} \rangle}$, jet-weighted")
+    axs[0].set_ylabel(r"Numerator $\times 10^{3}$")
+    axs[1].set_ylabel(r"Reference flow $\times 10^{2}$")
+    for ax in axs:
+        ax.axhline(0, color="gray", linestyle=":")
+        lo, hi = ax.get_ylim()
+        ax.set_ylim(min(lo, 0), hi + 0.9 * (hi - min(lo, 0)))
+        ax.legend(loc="upper right", fontsize=14, frameon=False)
+    info(axs[0], ["The two SP terms", JET_LABEL[MAIN], jet_line(r, c.thr), c.tline(r), c.jk_line], fs=13)
+    axs[1].text(0.04, 0.95, r"$v_{2} = $ numerator / reference flow, per 1% bin", transform=axs[1].transAxes, va="top", fontsize=14)
+    c.header(axs[0], r)
+    finish_cent(axs[1], None)
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.08, top=0.95)
+    save_fig(fig, c.out / f"v2/V0_terms_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
 # R: run dependence
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -2118,6 +2202,8 @@ def main():
         plot_r1(c, r)
         plot_r2(c, r)
         plot_r3(c, r)
+        plot_d1_uq_main(c, r)
+        plot_v0_terms(c, r)
     plot_d1(c)
     write_d2_csv(c, d2_csv)
     timer("plots")
