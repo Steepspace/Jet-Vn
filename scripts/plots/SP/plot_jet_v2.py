@@ -4,7 +4,7 @@ file per run, macros/analysis/Jet-V2.C; from jetV2/12-07-26 on: recentered Q fro
 the in-time jet hists).
 
 Jet selections ("sel"): "all" (every jet passing the jet cuts) and "tw" (in time: t - t0 - f(x) inside the single dijet
-window of the radius, tasks/jet-dijet-timing-iter.md). The events are the same, so the resolution term is shared.
+window of the radius, tasks/jet-dijet-timing-iter.md). The events are the same, so the reference-flow term <Q_S Q_N*> is shared.
 The in-time jets are the nominal (NOMINAL): every plot uses them, except the timing-cut comparison (timing_cut/, all vs
 in time) and the plots of quantities the macro stores for all jets only (F1 jets, F2, D1 Re(u Q*)). The CSVs have both.
 The events cut by |calo_v2_iter| >= 0.48 (both jet types) are stored apart (_v2cut); "with the cut events" adds them back.
@@ -27,14 +27,14 @@ CSVs keep both jet types.
 
 Outputs, under --output-dir (pt<X>: the threshold of --threshold, unless the plot scans it). C1 has no raw level (the
 in-time jets have none):
-  q_vectors/Q1_res_levels.png                 <Re(Q_S Q_N*)> vs centrality (1% bins) at the raw, recentered and flattened levels
+  q_vectors/Q1_ref_levels.png                 <Re(Q_S Q_N*)> vs centrality (1% bins) at the raw, recentered and flattened levels
   q_vectors/Q1_arm_scale.png                  <|Q_S|^2>, <|Q_N|^2> and their ratio
-  q_vectors/Q2_res_imag.png                   Im/Re of <Q_S Q_N*> and its phase (the S-N event-plane rotation), recentered and flattened
+  q_vectors/Q2_ref_imag.png                   Im/Re of <Q_S Q_N*> and its phase (the S-N event-plane rotation), recentered and flattened
   q_vectors/Q2_jet_u_<r>.png                  <cos 2phi>, <sin 2phi> of the jets vs pT_calib, 0-60%
   q_vectors/Q2_imag_v2_<r>_pt<X>.png          Im<u Q_opp*> / sqrt(<Q_S Q_N*>) against the real v2
   q_vectors/Q2_ep_status.png                  ep_status fractions per 1% bin
   q_vectors/Q2_runs_q.png                     per run: <Q_raw> and <Q> (flattened) of each arm, 0-60%
-  q_vectors/Q2_runs_res.png                   per run: <Q_S Q_N*> (20-40%), its phase and <|Q_S|^2>/<|Q_N|^2> (0-60%)
+  q_vectors/Q2_runs_ref.png                   per run: <Q_S Q_N*> (20-40%), its phase and <|Q_S|^2>/<|Q_N|^2> (0-60%)
   flow_failure/F1_failure_events.png          flow-failure fraction of events vs centrality and per run
   flow_failure/F1_failure_jets_<r>.png        fraction of the iternf jets in flow-failure events per class and threshold
   flow_failure/F1_seeds_calov2.png            seeds_iter and calo_v2_iter, failed vs OK events
@@ -51,10 +51,10 @@ in-time jets have none):
   distributions/D2_dphi_<r>.png               |Q_opp|-weighted phi_jet - Psi_opp per pT class and 20% class, with the Fourier fit
   distributions/D2_terms_<r>.png              the fit coefficients vs pT: c2 fit / c2 SP (= 1 by construction), s2, c4, s4, c6, chi2/ndf
   csv/d2_fits.csv                             every D2 fit, both jet types
-  run_groups/R1_runs_<r>.png                  per-run v2 (>= 10 GeV, 0-20%) with the nominal and the run's own resolution; central share
-  run_groups/R2_corr_<r>.png                  per-run v2: 0-20% vs the central share and the run's resolution; 20-40% (normal-band
+  run_groups/R1_runs_<r>.png                  per-run v2 (>= 10 GeV, 0-20%) with the nominal and the run's own reference flow; central share
+  run_groups/R2_corr_<r>.png                  per-run v2: 0-20% vs the central share and the run's reference flow; 20-40% (normal-band
                                               runs) vs the jets per event, and the jets per event vs run
-  run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(run res.) / v2(nominal) - 1 vs threshold
+  run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(own ref.) / v2(nominal) - 1 vs threshold
   timing_cut/T1_<r>_pt<X>.png                 v2 vs centrality, all jets vs in-time jets, and in time - all
   timing_cut/T2_<r>.png                       v2 vs threshold per 20% class, all and in time, and in time - all
   timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib per 20% class (selected and calo v2 cut events)
@@ -67,8 +67,8 @@ in-time jets have none):
   flow_vs_noflow/X1_<r>.png                   the flow vs no-flow comparison: v2 vs threshold per 20% class of both jet types, and
                                               flow - no flow
   csv/v2.csv                                  every v2 (jet, radius, jet selection, level, pairing, flow-failure / calo v2 cut events,
-                                              res. normalization, pT, class)
-  csv/resolution.csv                          the event terms per 1% bin and 10% class
+                                              reference-flow normalization, pT, class)
+  csv/reference_flow.csv                      the event terms per 1% bin and 10% class
   csv/runs.csv                                per run: events, the f4a event count, luminosity, group, <Q_S Q_N*>, phase,
                                               the per-run v2 (in-time jets)
   csv/timing_kept.csv                         jets, all and in time, per jet, radius, 20% class and pT bin (selected events)
@@ -101,7 +101,7 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 5                                          # 5: nrm rows and jrun for the in-time jets (the nominal); 2: per-run jet sums (jrun), h2DphiQw variances, per-run calo v2 / seeds means; 3: per-run resolution normalization (nrm rows); 4: jetV2/12-07-26 (recentered Q from the tree, in-time jets, calo v2 cut events, timing and calo v2 QA)
+CACHE_VERSION = 5                                          # 5: nrm rows and jrun for the in-time jets (the nominal); 2: per-run jet sums (jrun), h2DphiQw variances, per-run calo v2 / seeds means; 3: per-run reference-flow normalization (nrm rows); 4: jetV2/12-07-26 (recentered Q from the tree, in-time jets, calo v2 cut events, timing and calo v2 QA)
 
 JETS = ("iter", "iternf")
 MAIN = "iter"                                              # the jets of every plot; iternf only in the X1 comparison
@@ -143,7 +143,7 @@ SY, SY2, SW = 0, 1, 2                                      # Sum w y, Sum w y^2,
 
 # Jet arrays per (jet, radius, hemisphere, sel): rows of (row, cent, pT)
 # nrm_<arm>, y2n_<arm>, cntn: Re(u Q*) / sqrt(res_run) and Re(u Q*)^2 / res_run, with res_run = <Re(Q_S Q_N*)> of the jet's own
-# run and 1% bin (flattened), and the jets of bins with res_run > 0: the per-run resolution normalization (norm="run").
+# run and 1% bin (flattened), and the jets of bins with res_run > 0: the per-run reference-flow normalization (norm="run").
 # sel "tw" has no raw level (left 0)
 JROWS = ("cnt", "re_S", "re_N", "im_S", "im_N", "raw_S", "raw_N", "rec_S", "rec_N", "y2_S", "y2_N", "ux", "uy",
          "nrm_S", "nrm_N", "y2n_S", "y2n_N", "cntn")
@@ -460,8 +460,8 @@ class SP:
            v2cut=False):
         """v2 per class: {"etapos", "etaneg", "avg", "sf": (G+1, n_cls), "n": jets (n_cls,), "naive": (n_cls,)}.
         part = "im" gives Im<u Q*> / sqrt(Re<Q_S Q_N*>) (flattened only).
-        norm = "global": the numerator summed over runs per 1% bin, divided by sqrt of the resolution of all runs (nominal);
-        norm = "run": each run's numerator divided by sqrt of its own resolution per 1% bin, then summed (flattened Q,
+        norm = "global": the numerator summed over runs per 1% bin, divided by sqrt of the reference flow <Q_S Q_N*> of all runs (nominal);
+        norm = "run": each run's numerator divided by sqrt of its own reference flow per 1% bin, then summed (flattened Q,
         real part, no excluded events).
         sel: "all" or "tw" (in-time jets; no raw level). ffail / v2cut: with the flow-failure (iternf, all jets) / the
         calo v2 cut events (flattened real part only)."""
@@ -656,7 +656,7 @@ def plot_q1(c):
     axr.set_ylim(-0.5, 1.5)
     finish_cent(ax, axr)
     axr.axhline(1, color="gray", linestyle="--")
-    c.save(fig, "q_vectors/Q1_res_levels.png")
+    c.save(fig, "q_vectors/Q1_ref_levels.png")
 
     fig, ax, axr = ratio_fig()
     m = {}
@@ -681,7 +681,7 @@ def plot_q1(c):
     c.save(fig, "q_vectors/Q1_arm_scale.png")
 
 
-def plot_q2_res_imag(c):
+def plot_q2_ref_imag(c):
     sp = c.sp
     hep.style.use("ATLAS")
     fig, ax, axr = ratio_fig()
@@ -703,7 +703,7 @@ def plot_q2_res_imag(c):
     axr.set_ylabel(r"Phase $2(\Psi_{S} - \Psi_{N})$", fontsize=14)
     axr.set_ylim(0, 0.15)
     finish_cent(ax, axr)
-    c.save(fig, "q_vectors/Q2_res_imag.png")
+    c.save(fig, "q_vectors/Q2_ref_imag.png")
 
 
 def plot_q2_jet_u(c, r):
@@ -836,7 +836,7 @@ def plot_q2_runs(c):
     axs[2].set_ylabel(r"$\langle |Q_{S}|^{2} \rangle / \langle |Q_{N}|^{2} \rangle$, 0-60%", fontsize=15)
     axs[2].set_xlabel("Run")
     c.header(axs[0])
-    c.save(fig, "q_vectors/Q2_runs_res.png")
+    c.save(fig, "q_vectors/Q2_runs_ref.png")
 
 
 # F: flow-failure events
@@ -1190,7 +1190,7 @@ R_CENTRAL = (1, 6)                                         # centrality values o
 
 def run_v2(c, ik, it, lo, hi, own=False):
     """Per run: v2 in the centrality range [lo, hi) for JRUN_KEYS[ik] and THRESHOLDS[it], its naive error and the jets.
-    own = False: the resolution of all runs per 1% bin (as the nominal); True: the run's own resolution per 1% bin."""
+    own = False: the reference flow of all runs per 1% bin (as the nominal); True: the run's own reference flow per 1% bin."""
     jr = c.inputs["jrun"]
     s, y2, n, sn = (jr[:, ik, it, k, lo:hi] for k in range(4))
     res = c.sp.res()[0, lo:hi]
@@ -1218,12 +1218,12 @@ def central_share(c):
 
 
 def plot_r1(c, r):
-    """Per-run v2 (>= 10 GeV, 0-20%) with the global and the run's own resolution, and the central share per run."""
+    """Per-run v2 (>= 10 GeV, 0-20%) with the reference flow of all runs and the run's own, and the central share per run."""
     hep.style.use("ATLAS")
     runs = np.array(c.runs)
     fig, axs = plt.subplots(3, 1, figsize=(14, 14), sharex=True, gridspec_kw={"hspace": 0.06})
-    for ax, own, title in ((axs[0], False, "resolution of all runs per 1% bin (nominal)"),
-                           (axs[1], True, "each run's own resolution per 1% bin")):
+    for ax, own, title in ((axs[0], False, "reference flow of all runs per 1% bin (nominal)"),
+                           (axs[1], True, "each run's own reference flow per 1% bin")):
         for j in (MAIN,):
             v, e, n = run_v2(c, JRUN_KEYS.index((j, r)), 0, 0, 20, own)
             sel = n >= R_MIN_JETS
@@ -1252,8 +1252,8 @@ R_BAND = (0.235, 0.275)                                    # "normal band" of th
 
 
 def plot_r2(c, r):
-    """Per-run v2 of the main jets (>= 10 GeV, nominal resolution): 0-20% against the central share and the run's
-    resolution (all runs); 20-40% against the jets per event, and the jets per event vs run (runs in the normal band
+    """Per-run v2 of the main jets (>= 10 GeV, nominal reference flow): 0-20% against the central share and the run's
+    reference flow (all runs); 20-40% against the jets per event, and the jets per event vs run (runs in the normal band
     R_BAND)."""
     hep.style.use("ATLAS")
     runs = np.array(c.runs)
@@ -1310,7 +1310,7 @@ def plot_r3(c, r):
                 dv.append(vv)
                 de.append(ee)
             axs[0, col].plot(t, rat["global"], "o-", color=JET_COLOR[j], label=f"{JET_LABEL[j]}: nominal")
-            axs[0, col].plot(t, rat["run"], "s--", color=JET_COLOR[j], mfc="white", label=f"{JET_LABEL[j]}: run res.")
+            axs[0, col].plot(t, rat["run"], "s--", color=JET_COLOR[j], mfc="white", label=f"{JET_LABEL[j]}: own ref. flow")
             axs[1, col].errorbar(t, dv, yerr=de, fmt="o", color=JET_COLOR[j], label=JET_LABEL[j])
         axs[0, col].set_yscale("log")
         axs[0, col].axhline(1, color="gray", linestyle=":")
@@ -1319,7 +1319,7 @@ def plot_r3(c, r):
         axs[1, col].set_xlabel(r"Threshold: $p_{T}^{\mathrm{calib}} \geq$ [GeV]")
         axs[1, col].set_ylim(-0.04, 0.04)
     axs[0, 0].set_ylabel("Jackknife / naive error")
-    axs[1, 0].set_ylabel(r"$v_{2}$(run res.) / $v_{2}$(nominal) - 1")
+    axs[1, 0].set_ylabel(r"$v_{2}$(own ref. flow) / $v_{2}$(nominal) - 1")
     axs[0, 2].legend(loc="upper right", fontsize=12, frameon=False)
     axs[1, 0].text(0.04, 0.04, c.tline(r), transform=axs[1, 0].transAxes, fontsize=12, va="bottom")
     c.header(axs[0, 2], r)
@@ -1917,7 +1917,7 @@ def write_csvs(c):
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     sels = [("threshold", t, np.inf) for t in THRESHOLDS] + [("bin", lo, hi) for lo, hi in PT_BINS]
-    # (level, pairing, flow-failure events, calo v2 cut events, res. normalization) per jet selection
+    # (level, pairing, flow-failure events, calo v2 cut events, reference-flow normalization) per jet selection
     variants = {"all": [(lv, "opp", False, False, "global") for lv in LEVELS]
                 + [("flat", "same", False, False, "global"), ("flat", "opp", False, False, "run"), ("flat", "opp", False, True, "global")],
                 "tw": [("rec", "opp", False, False, "global"), ("flat", "opp", False, False, "global"),
@@ -1937,7 +1937,7 @@ def write_csvs(c):
                             res = {k: jk(o[k]) for k in ("avg", "etapos", "etaneg", "sf")}
                             for ic, cl in enumerate(classes):
                                 row = {"jet": j, "radius": r, "jets": jsel, "level": lv, "pairing": pair, "with_ffail": int(ffl),
-                                       "with_v2cut": int(v2c), "res_norm": nrm, "pt_kind": kind, "pt_lo": lo, "pt_hi": hi,
+                                       "with_v2cut": int(v2c), "ref_norm": nrm, "pt_kind": kind, "pt_lo": lo, "pt_hi": hi,
                                        "class_width": cname, "cent_lo": cl[0], "cent_hi": cl[1], "n_jets": f"{o['n'][ic]:.0f}"}
                                 for k, nm in (("avg", "v2"), ("etapos", "v2_etapos"), ("etaneg", "v2_etaneg"), ("sf", "v2_sf")):
                                     row[nm], row[f"{nm}_err"] = f"{res[k][0][ic]:.6g}", f"{res[k][1][ic]:.3g}"
@@ -1970,11 +1970,11 @@ def write_csvs(c):
             for k, (v, e) in terms.items():
                 row[k], row[f"{k}_err"] = f"{v[ic]:.6g}", f"{e[ic]:.3g}"
             rows.append(row)
-    with (out / "resolution.csv").open("w", newline="") as f:
+    with (out / "reference_flow.csv").open("w", newline="") as f:
         wr = csv.DictWriter(f, fieldnames=list(rows[0]))
         wr.writeheader()
         wr.writerows(rows)
-    print(f"Saved: {out / 'resolution.csv'}")
+    print(f"Saved: {out / 'reference_flow.csv'}")
 
     pr, ev = c.inputs["per_run"], c.inputs["per_run"]["ev"]
     fc = central_share(c)
@@ -2086,7 +2086,7 @@ def main():
         print(f"Warning: no single timing windows in {args.timing_window_file}: the in-time labels have no values")
     c = Ctx(SP(inputs), inputs, lumi, args.output_dir, args.threshold, args.save_pdf, windows)
     plot_q1(c)
-    plot_q2_res_imag(c)
+    plot_q2_ref_imag(c)
     plot_q2_ep_status(c)
     plot_q2_runs(c)
     plot_f1(c)
