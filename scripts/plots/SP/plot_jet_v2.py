@@ -60,6 +60,18 @@ in-time jets have none):
   run_groups/R5_loo_<r>.png                   the leave-one-out values v_(-g) of the jackknife, per threshold and 20% class
   distributions/D1_uq_main_<r>.png            Re(u Q_opp*) for 10-15, 30-40, 40-60 GeV with mean, RMS and a Gaussian (all jets)
   v2/V0_terms_<r>_pt<X>.png                   the two SP terms per 10% class: numerator per eta half and reference flow
+  walkthrough/S1_jets_<r>_pt<X>.png           step by step to v2 vs centrality (nominal jets, the threshold): 1 the jets (pT spectrum
+                                              with the threshold, jets per 1% bin and eta half)
+  walkthrough/S2_reference_flow.png           2 Re<Q_S Q_N*> and its square root per 1% bin (all selected events)
+  walkthrough/S2d_qsqn_dist.png               2 the per-event Re(Q_S Q_N*) distribution in three 1% bins (mean = the S2 point)
+  walkthrough/S3_numerator_<r>_pt<X>.png      3 Re<u Q_opp*> per 1% bin and eta half
+  walkthrough/S3d_uq_dist_<r>_pt<X>.png       3 the per-jet Re(u Q_opp*) distribution in three 1% bins (all jets < 100 GeV,
+                                              both eta halves: the only per-jet distribution the macro stores)
+  walkthrough/S4_ratio_<r>_pt<X>.png          4 v2 per 1% bin, per eta half and both halves
+  walkthrough/S5_average_<r>_pt<X>.png        5 the jet-weighted mean into 10% classes, with the weight of each 1% bin
+  walkthrough/S5d_v2_per_jet_<r>_pt<X>.png    5 per jet Re(u Q_opp*) / v2^ref of its 1% bin per 10% class: the class v2 is its mean
+  walkthrough/S6_errors_<r>_pt<X>.png         6 the leave-one-out values v_(-g) - v per class and the jackknife error
+  csv/walkthrough_<r>_pt<X>.csv               every number of S1-S6 per 1% bin and 10% class
   timing_cut/T1_<r>_pt<X>.png                 v2 vs centrality, all jets vs in-time jets, and in time - all
   timing_cut/T2_<r>.png                       v2 vs threshold per 20% class, all and in time, and in time - all
   timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib per 20% class (selected and calo v2 cut events)
@@ -610,6 +622,7 @@ class Ctx:
         self.sp, self.inputs, self.runs, self.lumi = sp, inputs, inputs["runs"], lumi
         self.out, self.thr, self.save_pdf, self.G = out, thr, save_pdf, inputs["n_groups"]
         self.windows, self.sel = windows, NOMINAL
+        self.dist = None                                        # the walk-through distributions (load_walk_dists)
 
     def header(self, ax, r=None):
         add_header(ax, self.runs, RADII[r]["r"] if r else None, self.lumi)
@@ -1266,6 +1279,562 @@ def plot_v0_terms(c, r):
     fig.subplots_adjust(left=0.13, right=0.96, bottom=0.08, top=0.95)
     save_fig(fig, c.out / f"v2/V0_terms_{r}_pt{c.thr}.png", c.save_pdf)
     plt.close(fig)
+
+
+# S: step-by-step walk-through from the inputs to v2 vs centrality (one radius, the threshold, the nominal jets)
+# ---------------------------------------------------------------------------------------------------------------------
+
+X1 = np.arange(N_CENT) + 0.5                                # 1% bin centers
+HALF_STYLE = {"etapos": (r"$\eta > 0$ jets, with $Q_{S}$", "#4daf4a", "o"), "etaneg": (r"$\eta < 0$ jets, with $Q_{N}$", "#984ea3", "s")}
+CLASS_COLOR = "#e41a1c"
+
+
+WALK_BINS = (5, 20, 40)                                    # the 1% bins (low edge) whose distributions S2d and S3d show
+WALK_CACHE_VERSION = 1
+
+
+def load_walk_dist(task):
+    """Per run: the distributions behind the averages, per 1% bin: Re(Q_S Q_N*) per event (60, y + 2) and Re(u Q_opp*) per
+    jet of MAIN per radius and DIST_PT class (all jets, both eta halves; 60, y + 2)."""
+    run, path, _ = task
+    try:
+        with uproot.open(path) as f:
+            d = {"qsqn": f["h2QSQN_re"].values(flow=True)[1:-1].astype(np.float64)}
+            for r in RADII:
+                for lo, hi in DIST_PT:
+                    d[(r, lo)] = f[f"h2uQ_re_{MAIN}_{r}_pt_{lo}_{hi}"].values(flow=True)[1:-1].astype(np.float64)
+    except Exception as e:                                                       # noqa: BLE001
+        print(f"Warning: run {run}: {e}")
+        return run, None
+    return run, d
+
+
+def load_walk_dists(tasks, n_jobs, cache_dir, refresh):
+    """The walk-through distributions summed over all runs, with their own cache (cache_dir None: no cache)."""
+    path = None if cache_dir is None else cache_dir / f"walkdist_v{WALK_CACHE_VERSION}_{cache_key(tasks, 0)}.pkl"
+    if path is not None and path.exists() and not refresh:
+        with path.open("rb") as f:
+            return pickle.load(f)
+    out = {}
+    ex = concurrent.futures.ProcessPoolExecutor(max_workers=n_jobs) if n_jobs > 1 else None
+    it = ex.map(load_walk_dist, tasks, chunksize=4) if ex else map(load_walk_dist, tasks)
+    for _, d in it:
+        if d is not None:
+            for k, v in d.items():
+                out[k] = out[k] + v if k in out else v
+    if ex:
+        ex.shutdown()
+    with uproot.open(tasks[0][1]) as f:
+        out["qsqn_edges"] = f["h2QSQN_re"].axis(1).edges()
+        out["uq_edges"] = f[f"h2uQ_re_{MAIN}_r02_pt_10_15"].axis(1).edges()
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("wb") as f:
+            pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+        print(f"Saved the walk-through distributions {path}")
+    return out
+
+
+def walk_terms(c, r):
+    """Every number of the walk-through, per 1% bin (G+1 rows each): events, reference flow, per eta half the jets, the
+    numerator and v2, and v2 of both halves; per 10% class the jets and v2."""
+    sp, m = c.sp, pt_mask(c.thr)
+    t = {"events": sp.E[0, EV["pQSQN_re"], SW], "ref": sp.res()}
+    with np.errstate(invalid="ignore"):
+        t["sqrt_ref"] = np.sqrt(np.where(t["ref"] > 0, t["ref"], np.nan))
+    o = sp.v2(MAIN, r, m, CENT1, sel=c.sel)
+    for h in HEMIS:
+        s, n = sp.jet_sums(MAIN, r, h, f"re_{OPP[h]}", m, sel=c.sel)
+        t[f"n_{h}"], t[f"num_{h}"], t[f"v2_{h}"] = n[0], np.where(n > 0, div(s, n), np.nan), np.where(n > 0, o[h], np.nan)
+    t["n"] = t["n_etapos"] + t["n_etaneg"]
+    t["v2"] = np.where(t["n"] > 0, o["avg"], np.nan)
+    oc = sp.v2(MAIN, r, m, CENT10, sel=c.sel)
+    t["cls_v2"], t["cls_n"] = oc["avg"], oc["n"]
+    # the class value is the jet-weighted mean of the 1% values: check it against SP.v2 per class
+    for k, (lo, hi) in enumerate(CENT10):
+        n, v = t["n"][lo:hi], t["v2"][0, lo:hi]
+        ok = n > 0
+        assert np.isclose((n[ok] * v[ok]).sum() / n[ok].sum(), t["cls_v2"][0, k]), "walk-through: class average mismatch"
+    return t
+
+
+FS_INFO = 17                                                # walk-through text sizes: single plots
+FS_LEG = 16
+FS_PANEL = 16                                               # multi-panel figures (22 in wide)
+
+
+def walk_text(c, r, title, extra=()):
+    tl = c.tline(r)
+    return [title, f"{JET_LABEL[MAIN]} jets" + (", i" + tl[1:] if tl else ""), jet_line(r, c.thr), *extra]
+
+
+def fit_y(ax, x, ylo, yhi, top=(), bottom=(), log=False, zero=False, pad=0.03):
+    """Set the smallest y range in which every data point (x, [ylo, yhi]) stays inside the axes and clear of the artists
+    (text, legends) of top (anchored at the top) and bottom: a point must be below (above) an artist only where it lies
+    under (over) it in x. The figure must be drawn first (fig.canvas.draw()) with its final layout; artists in axes
+    coordinates keep their place when the range changes. zero: the range starts at 0."""
+    r = ax.figure.canvas.get_renderer()
+    ab = ax.get_window_extent(r)
+    inv = ax.transData.inverted()
+    x, ylo, yhi = (np.asarray(a, dtype=float).ravel() for a in np.broadcast_arrays(x, ylo, yhi))
+    if log:
+        ok = (ylo > 0) & (yhi > 0)
+        x, ylo, yhi = x[ok], np.log10(ylo[ok]), np.log10(yhi[ok])
+    ok = np.isfinite(x) & np.isfinite(ylo) & np.isfinite(yhi)
+    x, ylo, yhi = x[ok], ylo[ok], yhi[ok]
+    u = np.full(x.shape, 1 - pad)                     # highest allowed axes fraction of each point
+    l = np.full(x.shape, pad)                         # lowest
+    for arts, side in ((top, 1), (bottom, -1)):
+        for a in arts:
+            bb = a.get_window_extent(r)
+            x0, x1 = sorted(inv.transform([(bb.x0, 0), (bb.x1, 0)])[:, 0])
+            dx = 0.01 * abs(np.diff(ax.get_xlim())[0])
+            under = (x >= x0 - dx) & (x <= x1 + dx)
+            if side == 1:
+                u[under] = np.minimum(u[under], (bb.y0 - ab.y0) / ab.height - pad)
+            else:
+                l[under] = np.maximum(l[under], (bb.y1 - ab.y0) / ab.height + pad)
+    if zero:
+        lo_ = 0.0
+        span = np.max(yhi / np.maximum(u, 0.05))
+    else:
+        dd = yhi[:, None] - ylo[None, :]
+        den = np.maximum(u[:, None] - l[None, :], 0.05)
+        span = max(np.max(dd / den), 1e-12)
+        lo_ = np.max(yhi - u * span)
+    yl = np.array([lo_, lo_ + span])
+    ax.set_ylim(*(10 ** yl if log else yl))
+
+
+def plot_s1(c, r, t):
+    """Step 1: the jets that enter. Left: pT_calib spectrum, all and in-time jets, with the threshold. Right: the in-time
+    jets above the threshold per 1% bin, per eta half."""
+    hep.style.use("ATLAS")
+    fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.22})
+    for sel, ls in (("all", "--"), ("tw", "-")):
+        n = jet_counts(c, MAIN, r, sel).sum(0)[:-1]                              # 0-60%, 10-100 GeV (no overflow)
+        axl.stairs(n, np.append(PT_LO[:-1], 100), color="black", linestyle=ls, linewidth=1.8, label=SEL_LABEL[sel])
+    axl.axvspan(c.thr, 100, color="#fdd0a2", alpha=0.6, lw=0, zorder=0)
+    axl.axvline(c.thr, color="#d95f02", lw=2, zorder=1)
+    axl.set_yscale("log")
+    axl.set_xlim(10, 100)
+    axl.set_xlabel(r"$p_{T}^{\mathrm{calib}}$ [GeV]")
+    axl.set_ylabel("Jets per GeV, 0-60%")
+    ntw = jet_counts(c, MAIN, r, "tw")[:, pt_mask(c.thr)].sum()
+    tl = info(axl, ["Step 1: select the jets", JET_LABEL[MAIN], rf"Jets: $|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$",
+                    c.tline(r, "tw"), rf"Shaded: $p_{{T}}^{{\mathrm{{calib}}}} \geq {c.thr}$ GeV, {fmt_n(ntw)} in-time jets"],
+              x=0.97, ha="right", fs=FS_INFO)
+    axl.legend(loc="lower left", fontsize=FS_LEG, frameon=False)
+    for i, h in enumerate(HEMIS):
+        lab, col, _ = HALF_STYLE[h]
+        axr.stairs(t[f"n_{h}"], np.arange(N_CENT + 1), color=col, linewidth=2, label=lab)
+    axr.set_ylabel("In-time jets per 1% centrality bin")
+    finish_cent(axr, None)
+    tot = [t["n"][lo:hi].sum() for lo, hi in CENT20]
+    tr = info(axr, ["Jets per 1% bin and eta half", jet_line(r, c.thr), c.tline(r),
+                    "0-20 / 20-40 / 40-60%: " + " / ".join(fmt_n(x) for x in tot) + " jets",
+                    "Centrality 0 (first bin) never occurs"], fs=FS_INFO)
+    leg = axr.legend(loc="upper right", fontsize=FS_LEG, frameon=False)
+    c.header(axr, r)
+    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.13, top=0.93)
+    fig.canvas.draw()
+    n_all = jet_counts(c, MAIN, r, "all").sum(0)[:-1]
+    xe = np.append(PT_LO[:-1], 100)
+    fit_y(axl, np.r_[xe[:-1], xe[1:]], np.r_[n_all, n_all], np.r_[n_all, n_all], top=[tl], log=True)
+    nr = np.maximum(t["n_etapos"], t["n_etaneg"])
+    fit_y(axr, np.r_[X1 - 0.5, X1 + 0.5], 0, np.r_[nr, nr], top=[tr, leg], zero=True)
+    save_fig(fig, c.out / f"walkthrough/S1_jets_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_s2(c, t):
+    """Step 2: the reference flow per 1% bin, from all selected events (no jets): Re<Q_S Q_N*> and its square root."""
+    hep.style.use("ATLAS")
+    fig, axs = plt.subplots(2, 1, figsize=(11, 11), sharex=True, gridspec_kw={"hspace": 0.06})
+    rng = []
+    for ax, key, unit in ((axs[0], "ref", 1e4), (axs[1], "sqrt_ref", 1e2)):
+        v, e = jk(t[key])
+        ax.errorbar(X1, v * unit, yerr=e * unit, fmt="o", color="black", markersize=5, elinewidth=1.4)
+        rng.append((v + e) * unit)
+    axs[0].set_ylabel(r"$\mathrm{Re}\langle Q_{S} Q_{N}^{*} \rangle \times 10^{4}$")
+    axs[1].set_ylabel(r"$v_{2}^{\mathrm{ref}} = \sqrt{\mathrm{Re}\langle Q_{S} Q_{N}^{*} \rangle} \times 10^{2}$")
+    nev = t["events"].sum()
+    t0 = info(axs[0], ["Step 2: reference flow per 1% bin", *EVENT_LINES,
+                       rf"Mean over all {nev / 1e9:.2f} B selected events (no jets)",
+                       "Errors: jackknife (too small to see)"], fs=FS_INFO)
+    t1 = axs[1].text(0.04, 0.95, "The denominator of every jet in the bin", transform=axs[1].transAxes, va="top", fontsize=FS_INFO)
+    c.header(axs[0])
+    finish_cent(axs[1], None)
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.08, top=0.95)
+    fig.canvas.draw()
+    fit_y(axs[0], X1, 0, rng[0], top=[t0], zero=True)
+    fit_y(axs[1], X1, 0, rng[1], top=[t1], zero=True)
+    save_fig(fig, c.out / "walkthrough/S2_reference_flow.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_s3(c, r, t):
+    """Step 3: the numerator Re<u Q_opp*> per 1% bin, per eta half."""
+    hep.style.use("ATLAS")
+    fig, ax = plt.subplots(figsize=(11, 8))
+    pts = []
+    for i, h in enumerate(HEMIS):
+        lab, col, mk = HALF_STYLE[h]
+        v, e = jk(t[f"num_{h}"])
+        ok = np.isfinite(v)
+        ax.errorbar(X1[ok] + (i - 0.5) * 0.3, v[ok] * 1e3, yerr=e[ok] * 1e3, fmt=mk, color=col, markersize=5, elinewidth=1.2,
+                    label=lab.replace("jets, with", r"jets: $\mathrm{Re}\langle u\, Q^{*} \rangle$ with"))
+        pts.append(((v - e) * 1e3, (v + e) * 1e3))
+    ax.axhline(0, color="gray", linestyle=":")
+    ax.set_ylabel(r"Numerator $\mathrm{Re}\langle u\, Q_{\mathrm{opp}}^{*} \rangle \times 10^{3}$")
+    finish_cent(ax, None)
+    ti = info(ax, walk_text(c, r, "Step 3: numerator per 1% bin", [c.jk_line]), fs=FS_INFO)
+    leg = ax.legend(loc="lower left", fontsize=FS_LEG, frameon=False)
+    c.header(ax, r)
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.11, top=0.93)
+    fig.canvas.draw()
+    fit_y(ax, np.r_[X1, X1], np.r_[pts[0][0], pts[1][0]], np.r_[pts[0][1], pts[1][1]], top=[ti], bottom=[leg])
+    save_fig(fig, c.out / f"walkthrough/S3_numerator_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_s4(c, r, t):
+    """Step 4: v2 per 1% bin = numerator / reference flow, per eta half (top) and for both halves (bottom)."""
+    hep.style.use("ATLAS")
+    fig, axs = plt.subplots(2, 1, figsize=(11, 11), sharex=True, gridspec_kw={"hspace": 0.06})
+    pts = []
+    for i, h in enumerate(HEMIS):
+        lab, col, mk = HALF_STYLE[h]
+        v, e = jk(t[f"v2_{h}"])
+        ok = np.isfinite(v)
+        axs[0].errorbar(X1[ok] + (i - 0.5) * 0.3, v[ok], yerr=e[ok], fmt=mk, color=col, markersize=5, elinewidth=1.2, label=lab)
+        pts.append((v - e, v + e))
+    v, e = jk(t["v2"])
+    ok = np.isfinite(v)
+    axs[1].errorbar(X1[ok], v[ok], yerr=e[ok], fmt="o", color="0.3", markersize=5, elinewidth=1.2,
+                    label=r"Both halves: $(N^{\eta>0} v_{2}^{\eta>0} + N^{\eta<0} v_{2}^{\eta<0}) / N$")
+    for ax in axs:
+        ax.axhline(0, color="gray", linestyle=":")
+        ax.set_ylabel(r"Jet $v_{2}$ per 1% bin")
+    ti = info(axs[0], walk_text(c, r, "Step 4: divide, per 1% bin", [c.jk_line]), fs=FS_INFO)
+    leg0 = axs[0].legend(loc="lower left", fontsize=FS_LEG, frameon=False, ncol=2)
+    leg1 = axs[1].legend(loc="upper right", fontsize=FS_LEG, frameon=False)
+    tf = axs[1].text(0.04, 0.06, r"$v_{2}^{\eta>0} = \mathrm{Re}\langle u\, Q_{S}^{*} \rangle / v_{2}^{\mathrm{ref}}$,   "
+                     r"$v_{2}^{\eta<0} = \mathrm{Re}\langle u\, Q_{N}^{*} \rangle / v_{2}^{\mathrm{ref}}$",
+                     transform=axs[1].transAxes, va="bottom", fontsize=FS_INFO)
+    c.header(axs[0], r)
+    finish_cent(axs[1], None)
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.08, top=0.95)
+    fig.canvas.draw()
+    fit_y(axs[0], np.r_[X1, X1], np.r_[pts[0][0], pts[1][0]], np.r_[pts[0][1], pts[1][1]], top=[ti], bottom=[leg0])
+    fit_y(axs[1], X1, v - e, v + e, top=[leg1], bottom=[tf])
+    save_fig(fig, c.out / f"walkthrough/S4_ratio_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_s5(c, r, t):
+    """Step 5: the 10% class value = the jet-weighted mean of its 1% values. Top: the 1% values and the class values;
+    bottom: the weight of each 1% bin within its class."""
+    hep.style.use("ATLAS")
+    fig, axs = plt.subplots(2, 1, figsize=(11, 11), sharex=True, gridspec_kw={"hspace": 0.06, "height_ratios": (3, 1.4)})
+    v, e = jk(t["v2"])
+    ok = np.isfinite(v)
+    axs[0].errorbar(X1[ok], v[ok], yerr=e[ok], fmt="o", color="0.6", markersize=5, elinewidth=1.2, label="1% bins (step 4)")
+    cv = t["cls_v2"][0]
+    x, w = cent_x(CENT10)
+    axs[0].errorbar(x, cv, xerr=w, fmt="o", color=CLASS_COLOR, markersize=9, elinewidth=3, label="10% classes: jet-weighted mean")
+    axs[0].axhline(0, color="gray", linestyle=":")
+    axs[0].set_ylabel(r"Jet $v_{2}$")
+    ti = info(axs[0], walk_text(c, r, "Step 5: average the 1% bins of each class",
+                                [r"$v_{2}^{\mathrm{class}} = \sum_{c} N_{c}\, v_{2,c} / \sum_{c} N_{c}$ ($N_{c}$: jets in bin $c$)"]),
+              fs=FS_INFO)
+    leg = axs[0].legend(loc="lower left", fontsize=FS_LEG, frameon=False, ncol=2)
+    frac = np.zeros(N_CENT)
+    for lo_, hi_ in CENT10:
+        frac[lo_:hi_] = t["n"][lo_:hi_] / max(t["n"][lo_:hi_].sum(), 1)
+    axs[1].bar(X1, frac, width=0.9, color=CLASS_COLOR, alpha=0.6)
+    for b in range(10, N_CENT, 10):
+        for ax in axs:
+            ax.axvline(b, color="0.8", lw=1, zorder=0)
+    axs[1].set_ylabel(r"$N_{c} / N_{\mathrm{class}}$", fontsize=18)
+    tw = axs[1].text(0.02, 0.93, "Weight of each 1% bin in its class (its share of the jets)", transform=axs[1].transAxes,
+                     va="top", fontsize=FS_LEG)
+    c.header(axs[0], r)
+    finish_cent(axs[1], None)
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.08, top=0.95)
+    fig.canvas.draw()
+    # the class values: a row under the text, at a fixed height in the axes (x in data)
+    r_ = fig.canvas.get_renderer()
+    ab = axs[0].get_window_extent(r_)
+    yrow = (ti.get_window_extent(r_).y0 - ab.y0) / ab.height - 0.02
+    labs = [axs[0].text(xi, yrow, f"{vi:.3f}", ha="center", va="top", fontsize=FS_LEG, color=CLASS_COLOR,
+                        transform=axs[0].get_xaxis_transform()) for xi, vi in zip(x, cv)]
+    fig.canvas.draw()
+    fit_y(axs[0], np.r_[X1, x - w, x, x + w], np.r_[v - e, cv, cv, cv], np.r_[v + e, cv, cv, cv], top=[ti, *labs], bottom=[leg])
+    fit_y(axs[1], np.r_[X1 - 0.5, X1 + 0.5], 0, np.r_[frac, frac], top=[tw], zero=True)
+    save_fig(fig, c.out / f"walkthrough/S5_average_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_s6(c, r, t):
+    """Step 6: the jackknife error of each class. Top: v_(-g) - v of the 20 leave-one-out samples per class, colored by
+    group; bottom: the jackknife error."""
+    hep.style.use("ATLAS")
+    rows = t["cls_v2"]
+    G = rows.shape[0] - 1
+    v, e = jk(rows)
+    fig, axs = plt.subplots(2, 1, figsize=(11, 11), sharex=True, gridspec_kw={"hspace": 0.06, "height_ratios": (3, 1.6)})
+    x, w = cent_x(CENT10)
+    cmap = plt.get_cmap("viridis")
+    d = (rows[1:] - v) * 1e3
+    for k in range(len(CENT10)):
+        xs = x[k] + np.linspace(-3.5, 3.5, G)
+        sc = axs[0].scatter(xs, d[:, k], c=np.arange(1, G + 1), cmap=cmap, s=30, vmin=1, vmax=G, zorder=3)
+    axs[0].axhline(0, color="gray", linestyle=":")
+    axs[0].set_ylabel(r"$(v_{(-g)} - v_{2}) \times 10^{3}$")
+    fig.subplots_adjust(left=0.13, right=0.86, bottom=0.08, top=0.95)
+    pos = axs[0].get_position()
+    cb = fig.colorbar(sc, cax=fig.add_axes([0.875, pos.y0, 0.02, pos.height]), ticks=[1, 5, 10, 15, 20])
+    cb.set_label("Run group $g$ (time order)", fontsize=FS_LEG)
+    ti = info(axs[0], walk_text(c, r, "Step 6: jackknife error per class",
+                                [rf"$v_{{(-g)}}$: steps 1-5 without run group $g$ ({G} groups)",
+                                 r"$\sigma^{2} = \frac{G-1}{G} \sum_{g} (v_{(-g)} - \bar{v})^{2} \approx (G-1)\,\mathrm{RMS}^{2}$"]),
+              fs=FS_INFO)
+    axs[1].errorbar(x, e, xerr=w, fmt="o", color=CLASS_COLOR, markersize=8, elinewidth=2.5)
+    axs[1].set_ylabel(r"Jackknife $\sigma(v_{2})$", fontsize=18)
+    axs[1].ticklabel_format(axis="y", style="plain", useOffset=False)
+    labs = [axs[1].text(xi, 0.95, rf"$v_{{2}}$ = {vi:.3f}" + "\n" + rf"$\pm$ {ei:.3f}", ha="center", va="top",
+                        fontsize=FS_LEG - 1, color=CLASS_COLOR, transform=axs[1].get_xaxis_transform())
+            for xi, vi, ei in zip(x, v, e)]
+    c.header(axs[0], r)
+    finish_cent(axs[1], None)
+    fig.canvas.draw()
+    xs = x[None, :] + np.linspace(-3.5, 3.5, G)[:, None]
+    fit_y(axs[0], xs, d, d, top=[ti])
+    fit_y(axs[1], np.r_[x - w, x, x + w], 0, np.r_[e, e, e], top=labs, zero=True)
+    save_fig(fig, c.out / f"walkthrough/S6_errors_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def hist_stats(counts, edges):
+    x = 0.5 * (edges[1:] + edges[:-1])
+    n = counts.sum()
+    m = (counts * x).sum() / n
+    return n, m, np.sqrt((counts * (x - m) ** 2).sum() / n)
+
+
+def rebin(counts, edges, k):
+    """Merge k neighboring bins (the axis length must be a multiple of k)."""
+    return counts.reshape(-1, k).sum(1), edges[::k]
+
+
+def rescale_hist(counts, edges, scale, new_edges):
+    """Counts of x on edges -> counts of x * scale on new_edges (uniform within each bin; outside new_edges dropped)."""
+    cdf = np.concatenate([[0.0], np.cumsum(counts)])
+    return np.diff(np.interp(new_edges, edges * scale, cdf))
+
+
+def draw_dist_pair(ax_log, ax_lin, counts, edges, mean, zoom, unit, col, mean_label):
+    """A distribution twice: full range (log, density) and the core (linear, counts) with its mirror image f(-x), and the
+    exact mean on both. Returns the (x, y) points of both panels for fit_y."""
+    w = np.diff(edges)
+    dens = counts / counts.sum() / w
+    ax_log.stairs(dens, edges / unit, color=col, linewidth=1.6)
+    ax_log.set_yscale("log")
+    sel = (edges[:-1] >= -zoom) & (edges[1:] <= zoom)
+    e = edges[np.append(sel, False) | np.insert(sel, 0, False)]
+    cz = counts[sel]
+    ax_lin.stairs(cz, e / unit, color=col, linewidth=1.8, label=r"$f(x)$")
+    ax_lin.stairs(cz[::-1], e / unit, color="0.45", linewidth=1.2, linestyle=":", label=r"mirror image $f(-x)$")
+    for ax in (ax_log, ax_lin):
+        ax.axvline(0, color="0.6", lw=0.8)
+        ax.axvline(mean / unit, color=col, linestyle="--", lw=1.8, label=mean_label if ax is ax_lin else None)
+    ax_lin.set_xlim(-zoom / unit, zoom / unit)
+    xl, xz = 0.5 * (edges[1:] + edges[:-1]) / unit, 0.5 * (e[1:] + e[:-1]) / unit
+    return (xl, dens), (xz, cz)                                                 # the points for fit_y
+
+
+def dist_text(ax, lines):
+    return ax.text(0.03, 0.96, "\n".join(lines), transform=ax.transAxes, va="top", fontsize=FS_PANEL)
+
+
+def plot_s2d(c, t):
+    """Step 2, the distributions behind the points: Re(Q_S Q_N*) per event in three 1% bins (WALK_BINS), whose means are
+    the S2 points. Top: full range (log); bottom: the core (linear) with the mirror image, whose difference makes the mean."""
+    hep.style.use("ATLAS")
+    edges = c.dist["qsqn_edges"]
+    fig, axs = plt.subplots(2, len(WALK_BINS), figsize=(22, 12), gridspec_kw={"hspace": 0.32, "wspace": 0.2})
+    fits = []
+    for k, b in enumerate(WALK_BINS):
+        core = c.dist["qsqn"][b][1:-1]
+        n, _, rms = hist_stats(core, edges)
+        mean = t["ref"][0, b]
+        rlog, rlin = draw_dist_pair(axs[0, k], axs[1, k], core, edges, mean, 4 * rms, 1e-3, "black", "Mean (the S2 point)")
+        axs[0, k].set_xlim(-25 * rms / 1e-3, 25 * rms / 1e-3)
+        tt = dist_text(axs[0, k], [rf"$\bf{{Centrality\ {b}{{-}}{b + 1}\%}}$", f"{n / 1e6:.0f} M events",
+                                   rf"Mean = {mean * 1e4:.3f} $\times 10^{{-4}}$",
+                                   rf"RMS = {rms * 1e4:.1f} $\times 10^{{-4}}$ (mean/RMS = {mean / rms:.2f})"])
+        lb = (axs[1, k].legend(loc="upper right", fontsize=FS_PANEL - 2, frameon=False) if k > 0 else
+              info(axs[1, 0], ["Step 2: the per-event distribution", "Mean per 1% bin = the S2 point",
+                               "Top: full range; bottom: the core"], x=0.03, fs=FS_PANEL - 1))
+        fits += [(axs[0, k], rlog, [tt], True), (axs[1, k], rlin, [lb], False)]
+        for ax in axs[:, k]:
+            ax.set_xlabel(r"$\mathrm{Re}(Q_{S} Q_{N}^{*})$ per event $\times 10^{3}$", fontsize=17)
+    axs[0, 0].set_ylabel("Probability density")
+    axs[1, 0].set_ylabel("Events per bin")
+    c.header(axs[0, 2])
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.95)
+    fig.canvas.draw()
+    for ax, (xp, yp), arts, log in fits:
+        sel = (xp >= ax.get_xlim()[0]) & (xp <= ax.get_xlim()[1])
+        fit_y(ax, xp[sel], yp[sel], yp[sel], top=arts, log=log, zero=not log)
+    save_fig(fig, c.out / "walkthrough/S2d_qsqn_dist.png", c.save_pdf)
+    plt.close(fig)
+
+
+def walk_uq(c, r, b):
+    """Re(u Q_opp*) per jet in 1% bin b, all jets with c.thr <= pT_calib < 100 GeV, both eta halves: counts (y)."""
+    return sum(c.dist[(r, lo)][b, 1:-1] for lo, _ in DIST_PT if lo >= c.thr)
+
+
+def all_jets_line(c):
+    return rf"All jets, ${c.thr} \leq p_{{T}}^{{\mathrm{{calib}}}} < 100$ GeV, both $\eta$ halves"
+
+
+def plot_s3d(c, r, t):
+    """Step 3, the distributions behind the points: Re(u Q_opp*) per jet in three 1% bins. The macro stores them for all
+    jets up to 100 GeV, both eta halves together; the in-time mean (the nominal) is quoted next to them."""
+    hep.style.use("ATLAS")
+    e0 = c.dist["uq_edges"]
+    fig, axs = plt.subplots(2, len(WALK_BINS), figsize=(22, 12), gridspec_kw={"hspace": 0.32, "wspace": 0.2})
+    m_all = pt_mask(c.thr, 100)
+    fits = []
+    for k, b in enumerate(WALK_BINS):
+        counts, edges = rebin(walk_uq(c, r, b), e0, 4)
+        n, _, rms = hist_stats(counts, edges)
+        mean = sum(c.sp.jet_sums(MAIN, r, h, f"re_{OPP[h]}", m_all, sel="all")[0][0, b] for h in HEMIS) / n
+        n_tw = t["n"][b]
+        mean_tw = sum(t[f"num_{h}"][0, b] * t[f"n_{h}"][b] for h in HEMIS) / n_tw
+        rlog, rlin = draw_dist_pair(axs[0, k], axs[1, k], counts, edges, mean, 2.5 * rms, 1e-3, JET_COLOR[MAIN], "Mean")
+        nz = np.nonzero(counts)[0]
+        half = max(abs(edges[nz[0]]), abs(edges[nz[-1] + 1])) / 1e-3 * 1.1
+        axs[0, k].set_xlim(-half, half)
+        tt = dist_text(axs[0, k], [rf"$\bf{{Centrality\ {b}{{-}}{b + 1}\%}}$: {n:.0f} jets",
+                                   rf"Mean = {mean * 1e3:.2f} $\times 10^{{-3}}$",
+                                   rf"RMS = {rms * 1e3:.0f} $\times 10^{{-3}}$ (mean/RMS = {mean / rms:.2f})",
+                                   rf"In time $\geq {c.thr}$ GeV: {n_tw:.0f} jets, mean {mean_tw * 1e3:.2f} $\times 10^{{-3}}$"])
+        lb = (axs[1, k].legend(loc="upper right", fontsize=FS_PANEL - 2, frameon=False) if k > 0 else
+              info(axs[1, 0], ["Step 3: the per-jet distribution", JET_LABEL[MAIN], all_jets_line(c),
+                               "(stored for all jets only, < 100 GeV)", "Mean per 1% bin = the S3 point"],
+                   x=0.03, fs=FS_PANEL - 1))
+        fits += [(axs[0, k], rlog, [tt], True), (axs[1, k], rlin, [lb], False)]
+        for ax in axs[:, k]:
+            ax.set_xlabel(r"$\mathrm{Re}(u\, Q_{\mathrm{opp}}^{*})$ per jet $\times 10^{3}$", fontsize=17)
+    axs[0, 0].set_ylabel("Probability density")
+    axs[1, 0].set_ylabel("Jets per bin")
+    c.header(axs[0, 2], r)
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.95)
+    fig.canvas.draw()
+    for ax, (xp, yp), arts, log in fits:
+        sel = (xp >= ax.get_xlim()[0]) & (xp <= ax.get_xlim()[1])
+        fit_y(ax, xp[sel], yp[sel], yp[sel], top=arts, log=log, zero=not log)
+    save_fig(fig, c.out / f"walkthrough/S3d_uq_dist_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+S5D_EDGES = np.linspace(-8, 8, 81)                          # Re(u Q_opp*) / v2^ref per jet
+
+
+def plot_s5d(c, r, t):
+    """Step 5, the distribution behind each class point: per jet x = Re(u Q_opp*) / v2^ref of the jet's own 1% bin. The
+    class v2 is the mean of x over the jets of the class (all jets up to 100 GeV here; the nominal in-time value next to it)."""
+    hep.style.use("ATLAS")
+    e0 = c.dist["uq_edges"]
+    sq = t["sqrt_ref"][0]
+    o_all = c.sp.v2(MAIN, r, pt_mask(c.thr, 100), CENT10, sel="all")
+    cv, ce = jk(t["cls_v2"])
+    fig, axs = plt.subplots(2, 3, figsize=(22, 12), sharex=True, gridspec_kw={"hspace": 0.08, "wspace": 0.2})
+    xc = 0.5 * (S5D_EDGES[1:] + S5D_EDGES[:-1])
+    fits = []
+    for k, (lo, hi) in enumerate(CENT10):
+        ax = axs.flat[k]
+        hx = sum(rescale_hist(walk_uq(c, r, b), e0, 1 / sq[b], S5D_EDGES) for b in range(lo, hi) if np.isfinite(sq[b]))
+        n = o_all["n"][k]
+        mean = o_all["avg"][0, k]
+        rms = np.sqrt((hx * (xc - (hx * xc).sum() / hx.sum()) ** 2).sum() / hx.sum())
+        ax.stairs(hx, S5D_EDGES, color=JET_COLOR[MAIN], linewidth=1.8, label=r"$f(x)$")
+        ax.stairs(hx[::-1], S5D_EDGES, color="0.45", linewidth=1.2, linestyle=":", label=r"$f(-x)$")
+        ax.axvline(0, color="0.6", lw=0.8)
+        ax.axvline(mean, color=JET_COLOR[MAIN], linestyle="--", lw=1.8, label=r"Mean = $v_{2}$")
+        ax.set_xlim(-8, 8)
+        arts = [dist_text(ax, [rf"$\bf{{{lo}{{-}}{hi}\%}}$: {n:.0f} jets", rf"Mean = {mean:.3f}, RMS = {rms:.2f}",
+                               rf"In time, $\geq {c.thr}$ GeV: {cv[k]:.3f} $\pm$ {ce[k]:.3f}"])]
+        if k == 2:
+            arts.append(ax.legend(loc="upper right", fontsize=FS_PANEL - 1, frameon=False))
+        if k == 5:
+            arts.append(info(ax, ["Step 5: v2 per jet", JET_LABEL[MAIN], all_jets_line(c),
+                                  r"$v_{2}^{\mathrm{ref}}$: of the jet's own 1% bin",
+                                  r"Class $v_{2}$ = mean of $x$ over its jets"], x=0.97, y=0.70, ha="right", fs=FS_PANEL - 2))
+        fits.append((ax, hx, arts))
+        if k >= 3:
+            ax.set_xlabel(r"$x = \mathrm{Re}(u\, Q_{\mathrm{opp}}^{*}) / v_{2}^{\mathrm{ref}}$ per jet", fontsize=17)
+        if k % 3 == 0:
+            ax.set_ylabel("Jets per bin")
+    c.header(axs[0, 2], r)
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.95)
+    fig.canvas.draw()
+    for ax, hx, arts in fits:
+        fit_y(ax, np.r_[S5D_EDGES[:-1], S5D_EDGES[1:]], 0, np.r_[hx, hx], top=arts, zero=True)
+    save_fig(fig, c.out / f"walkthrough/S5d_v2_per_jet_{r}_pt{c.thr}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def write_walk_csv(c, r, t):
+    """Every number of the walk-through: one row per 1% bin, then one per 10% class."""
+    out = c.out / "csv" / f"walkthrough_{r}_pt{c.thr}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cols = ["ref", "sqrt_ref", *[f"{k}_{h}" for h in HEMIS for k in ("num", "v2")], "v2"]
+    jke = {k: jk(t[k]) for k in cols}
+    cv, ce = jk(t["cls_v2"])
+    with out.open("w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(["# jet v2{SP} walk-through: " + f"{JET_LABEL[MAIN]}, {r}, pT_calib >= {c.thr} GeV, {SEL_LABEL[c.sel]}; "
+                     "per 1% bin v2_<half> = num_<half> / sqrt_ref, v2 = jet-weighted mean of the halves; per 10% class "
+                     "the jet-weighted mean of the 1% v2; errors: jackknife"])
+        wr.writerow(["kind", "cent_lo", "cent_hi", "n_events", "ref", "ref_err", "sqrt_ref", "sqrt_ref_err",
+                     *[f"{k}_{h}{s}" for h in HEMIS for k in ("n", "num", "v2") for s in ([""] if k == "n" else ["", "_err"])],
+                     "n_jets", "weight_in_class", "v2", "v2_err"])
+        for b in range(N_CENT):
+            k = b // 10
+            ncl = t["n"][10 * k:10 * k + 10].sum()
+            row = ["bin", b, b + 1, f"{t['events'][b]:.0f}"]
+            for key in ("ref", "sqrt_ref"):
+                row += [f"{jke[key][0][b]:.6g}", f"{jke[key][1][b]:.3g}"]
+            for h in HEMIS:
+                row.append(f"{t[f'n_{h}'][b]:.0f}")
+                for key in (f"num_{h}", f"v2_{h}"):
+                    row += [f"{jke[key][0][b]:.6g}", f"{jke[key][1][b]:.3g}"]
+            row += [f"{t['n'][b]:.0f}", f"{t['n'][b] / ncl:.4f}" if ncl else "", f"{jke['v2'][0][b]:.6g}",
+                    f"{jke['v2'][1][b]:.3g}"]
+            wr.writerow(row)
+        for k, (lo, hi) in enumerate(CENT10):
+            wr.writerow(["class", lo, hi, f"{t['events'][lo:hi].sum():.0f}", *[""] * 4, *[""] * 10, f"{t['cls_n'][k]:.0f}", "",
+                         f"{cv[k]:.6g}", f"{ce[k]:.3g}"])
+    print(f"Saved: {out}")
+
+
+def plot_walkthrough(c, r):
+    t = walk_terms(c, r)
+    plot_s1(c, r, t)
+    plot_s3(c, r, t)
+    plot_s4(c, r, t)
+    plot_s5(c, r, t)
+    plot_s6(c, r, t)
+    if c.dist is not None:
+        plot_s3d(c, r, t)
+        plot_s5d(c, r, t)
+    write_walk_csv(c, r, t)
+    return t
 
 
 # R: run dependence
@@ -2266,6 +2835,8 @@ def main():
     if not windows:
         print(f"Warning: no single timing windows in {args.timing_window_file}: the in-time labels have no values")
     c = Ctx(SP(inputs), inputs, lumi, args.output_dir, args.threshold, args.save_pdf, windows)
+    c.dist = load_walk_dists(tasks, args.jobs, None if cache_path is None else cache_path.parent, args.refresh_cache)
+    timer("walk-through distributions")
     plot_q1(c)
     plot_q2_ref_imag(c)
     plot_q2_ep_status(c)
@@ -2303,6 +2874,9 @@ def main():
         plot_r5(c, r)
         plot_d1_uq_main(c, r)
         plot_v0_terms(c, r)
+        walk = plot_walkthrough(c, r)
+    plot_s2(c, walk)                                               # the reference flow: the same for both radii
+    plot_s2d(c, walk)
     plot_d1(c)
     write_d2_csv(c, d2_csv)
     timer("plots")
