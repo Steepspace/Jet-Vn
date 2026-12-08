@@ -55,6 +55,9 @@ in-time jets have none):
   run_groups/R2_corr_<r>.png                  per-run v2: 0-20% vs the central share and the run's reference flow; 20-40% (normal-band
                                               runs) vs the jets per event, and the jets per event vs run
   run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(own ref.) / v2(nominal) - 1 vs threshold
+  run_groups/R4_groups_<r>.png                v2 of each run group alone (naive errors) vs group, per threshold and 20% class,
+                                              with the full sample and its jackknife error
+  run_groups/R5_loo_<r>.png                   the leave-one-out values v_(-g) of the jackknife, per threshold and 20% class
   distributions/D1_uq_main_<r>.png            Re(u Q_opp*) for 10-15, 30-40, 40-60 GeV with mean, RMS and a Gaussian (all jets)
   v2/V0_terms_<r>_pt<X>.png                   the two SP terms per 10% class: numerator per eta half and reference flow
   timing_cut/T1_<r>_pt<X>.png                 v2 vs centrality, all jets vs in-time jets, and in time - all
@@ -1412,6 +1415,100 @@ def plot_r3(c, r):
     plt.close(fig)
 
 
+def group_sp(c, g):
+    """An SP object for run group g alone (no jackknife rows): every array has a leading axis of 1."""
+    sp = SP.__new__(SP)
+    sp.G = 1
+    sp.E = c.inputs["ev_grp"][g:g + 1]
+    sp.J = {k: v[g:g + 1] for k, v in c.inputs["jets"].items() if k[0] == MAIN and k[3] == c.sel}
+    sp.F, sp.V = {}, {}
+    return sp
+
+
+R4_THR = (10, 20, 30)
+
+
+def plot_r4(c, r):
+    """v2 of each run group alone (its own sums and reference flow) vs group, per threshold and 20% class: the values whose
+    spread sets the jackknife error. Error bars: naive per jet; line and band: full sample and its jackknife error."""
+    hep.style.use("ATLAS")
+    G = c.G
+    gsp = [group_sp(c, g) for g in range(G)]
+    x = np.arange(1, G + 1)
+    fig, axs = plt.subplots(len(R4_THR), 3, figsize=(22, 15), sharex=True, gridspec_kw={"hspace": 0.08, "wspace": 0.22})
+    for row, th in enumerate(R4_THR):
+        m = pt_mask(th)
+        full = c.sp.v2(MAIN, r, m, CENT20, sel=c.sel)
+        fv, fe = jk(full["avg"])
+        for col, cl in enumerate(CENT20):
+            ax = axs[row, col]
+            v = np.array([gs.v2(MAIN, r, m, (cl,), sel=c.sel)["avg"][0, 0] for gs in gsp])
+            e = np.array([gs.v2(MAIN, r, m, (cl,), sel=c.sel)["naive"][0] for gs in gsp])
+            ok = np.isfinite(v) & np.isfinite(e) & (e > 0)
+            ax.axhspan(fv[col] - fe[col], fv[col] + fe[col], color="#fdd0a2", alpha=0.8, lw=0)
+            ax.axhline(fv[col], color="#d95f02", lw=2)
+            ax.errorbar(x[ok], v[ok], yerr=e[ok], fmt="o", color=JET_COLOR[MAIN], markersize=6, elinewidth=1.4)
+            w = 1 / e[ok] ** 2
+            mu = (w * v[ok]).sum() / w.sum()
+            chi = (((v[ok] - mu) / e[ok]) ** 2).sum() / max(ok.sum() - 1, 1)
+            rms = np.std(v[ok])
+            naive_full = full["naive"][col]
+            ax.text(0.03, 0.95, rf"$p_{{T}}^{{\mathrm{{calib}}}} \geq {th}$ GeV, {cl[0]}-{cl[1]}%" + "\n"
+                    + rf"$\chi^{{2}}$/ndf = {chi:.1f}" + "\n"
+                    + rf"RMS / $\sqrt{{G}}$ = {rms / np.sqrt(ok.sum()):.2g}, jackknife = {fe[col]:.2g}, naive = {naive_full:.2g}",
+                    transform=ax.transAxes, va="top", fontsize=13)
+            lo, hi = np.nanmin(v[ok] - e[ok]), np.nanmax(v[ok] + e[ok])
+            pad = 0.15 * (hi - lo)
+            ax.set_ylim(lo - pad, hi + 1.5 * (hi - lo))
+            ax.set_xlim(0.3, G + 0.7)
+            if col == 0:
+                ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$ of the group")
+    for ax in axs[-1]:
+        ax.set_xlabel("Run group (time order)")
+        ax.set_xticks([1, 5, 10, 15, 20])
+    axs[0, 2].text(0.97, 0.76, "\n".join([JET_LABEL[MAIN], c.tline(r), "Points: each run group alone (naive error)",
+                                           "Line and band: all runs, jackknife error"]),
+                   transform=axs[0, 2].transAxes, ha="right", va="top", fontsize=12)
+    c.header(axs[0, 2], r)
+    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.06, top=0.96)
+    save_fig(fig, c.out / f"run_groups/R4_groups_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_r5(c, r):
+    """The G leave-one-out values that enter the jackknife formula, per threshold and 20% class."""
+    hep.style.use("ATLAS")
+    fig, axs = plt.subplots(len(R4_THR), 3, figsize=(22, 12), gridspec_kw={"hspace": 0.45, "wspace": 0.22})
+    G = c.G
+    rng = np.random.default_rng(1)
+    for row, th in enumerate(R4_THR):
+        rows = c.sp.v2(MAIN, r, pt_mask(th), CENT20, sel=c.sel)["avg"]            # (G+1, 3)
+        fv, fe = jk(rows)
+        for col, cl in enumerate(CENT20):
+            ax = axs[row, col]
+            loo = rows[1:, col]
+            yj = rng.uniform(-0.3, 0.3, G)
+            ax.plot(loo, yj, "o", color=JET_COLOR[MAIN], markersize=6)
+            ax.axvline(fv[col], color="black", lw=1.5)
+            ax.axvspan(fv[col] - fe[col], fv[col] + fe[col], color="#fdd0a2", alpha=0.8, lw=0)
+            ax.set_ylim(-1, 2.4)
+            ax.set_yticks([])
+            half = max(np.abs(loo - fv[col]).max(), fe[col]) * 1.3
+            ax.set_xlim(fv[col] - half, fv[col] + half)
+            ax.text(0.02, 0.95, rf"$p_{{T}}^{{\mathrm{{calib}}}} \geq {th}$ GeV, {cl[0]}-{cl[1]}%", transform=ax.transAxes,
+                    va="top", fontsize=14)
+            ax.text(0.98, 0.95, rf"RMS of $v_{{(-g)}}$ = {np.std(loo):.2g}" + "\n"
+                    + rf"$\sqrt{{G-1}}$ RMS = {np.sqrt(G - 1) * np.std(loo):.2g}, jackknife = {fe[col]:.2g}",
+                    transform=ax.transAxes, va="top", ha="right", fontsize=13)
+            ax.set_xlabel(r"$v_{(-g)}$: all runs except group $g$", fontsize=15)
+    axs[0, 0].text(0.02, 0.80, "\n".join([JET_LABEL[MAIN], c.tline(r), "Band: full sample ± jackknife error"]),
+                   transform=axs[0, 0].transAxes, va="top", fontsize=11)
+    c.header(axs[0, 2], r)
+    fig.subplots_adjust(left=0.04, right=0.98, bottom=0.07, top=0.95)
+    save_fig(fig, c.out / f"run_groups/R5_loo_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
 # D2: |Q|-weighted delta phi with a Fourier fit
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -2202,6 +2299,8 @@ def main():
         plot_r1(c, r)
         plot_r2(c, r)
         plot_r3(c, r)
+        plot_r4(c, r)
+        plot_r5(c, r)
         plot_d1_uq_main(c, r)
         plot_v0_terms(c, r)
     plot_d1(c)
