@@ -159,7 +159,7 @@ def get_best_submit_node(logger=None, user: str = "anarde") -> tuple[list[str], 
     Ranks submission nodes (sphnxuser01-08) by running
     'condor_status -submitters'. Nodes are sorted primarily by lowest
     committed load (total_running + user_idle), which maximizes actual uncommitted
-    headroom to the 15k limit by accounting for slots already claimed by user's idle jobs.
+    headroom to the 10k limit by accounting for slots already claimed by user's idle jobs.
     Ties are broken by fewest user-specific total jobs, fewest total idle jobs,
     and nominal node order.
 

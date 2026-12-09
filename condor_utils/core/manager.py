@@ -519,7 +519,7 @@ class CondorJobManager:
         sub_file.write_text("\n".join(lines))
         return sub_file
 
-    def finalize_submission(self, queue_arg="input_dst from jobs.list", sub_file_name="genFun4All.sub", limit=15000, execute=False, use_ssh=None, clean_log_dir=None):
+    def finalize_submission(self, queue_arg="input_dst from jobs.list", sub_file_name="genFun4All.sub", limit=10000, execute=False, use_ssh=None, clean_log_dir=None):
         match = re.search(r" from ([\w\.-]+)", queue_arg)
         list_file = match.group(1) if match else "jobs.list"
         list_path = self.output_dir / list_file
