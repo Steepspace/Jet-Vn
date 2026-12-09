@@ -38,7 +38,7 @@ then
     cut -d ',' -f 2 "$input" > dst_zdc.list
     cut -d ',' -f 3 "$input" > dst_sepd.list
 
-    getinputfiles.pl --verbose --filelist dst_calofit.list || {
+    getinputfiles.pl --verbose --filelist dst_calofit.list 2>&1 || {
         echo "Error: getinputfiles.pl failed for dst_calofit.list at $(date) on $(hostname)" >&2
         mkdir -p "$submitDir/failures"
         echo "getinputfiles failure (dst_calofit) for $file on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"

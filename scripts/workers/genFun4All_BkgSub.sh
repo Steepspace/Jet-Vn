@@ -90,7 +90,7 @@ then
         segment_ok=1
 
         # 1. Fetch calofitting file via getinputfiles.pl
-        if ! getinputfiles.pl --verbose "$calofit"; then
+        if ! getinputfiles.pl --verbose "$calofit" 2>&1; then
             echo "Error: getinputfiles.pl failed for $calofit in $file at $(date) on $(hostname)" >&2
             echo "getinputfiles failure (dst_calofit) for $calofit in $file on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"
             segment_ok=0

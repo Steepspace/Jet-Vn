@@ -42,7 +42,7 @@ then
         cp "$input_list" dst_sepd.list
     fi
 
-    getinputfiles.pl --verbose --filelist dst_sepd.list || {
+    getinputfiles.pl --verbose --filelist dst_sepd.list 2>&1 || {
         echo "Error: getinputfiles.pl failed for dst_sepd.list at $(date) on $(hostname)" >&2
         mkdir -p "$submitDir/failures"
         echo "getinputfiles failure (dst_sepd) for $input_list on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"

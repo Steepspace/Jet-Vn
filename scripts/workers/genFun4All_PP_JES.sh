@@ -55,7 +55,7 @@ then
     mkdir -p "$submitDir/failures"
 
     for list in "${input_lists[@]}"; do
-        if ! getinputfiles.pl --verbose --filelist "$list"; then
+        if ! getinputfiles.pl --verbose --filelist "$list" 2>&1; then
             echo "Error: Failed to fetch the files of $list at $(date) on $(hostname)" >&2
             echo "getinputfiles failure for $list on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"
             exit 1

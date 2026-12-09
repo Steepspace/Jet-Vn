@@ -38,7 +38,7 @@ then
     # DST_CALOFITTING is needed for MbdReco (MBD t0 for the ZdcReco satellite correction)
     cut -d ',' -f 1,2 "$input_list" | tr ',' '\n' > dst_calofit_zdc.list
 
-    getinputfiles.pl --verbose --filelist dst_calofit_zdc.list || {
+    getinputfiles.pl --verbose --filelist dst_calofit_zdc.list 2>&1 || {
         echo "Error: getinputfiles.pl failed for dst_calofit_zdc.list at $(date) on $(hostname)" >&2
         mkdir -p "$submitDir/failures"
         echo "getinputfiles failure (dst_calofit_zdc) for $input_list on $(hostname) at $(date)" >> "$submitDir/failures/failure-log.txt"
