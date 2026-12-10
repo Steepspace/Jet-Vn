@@ -508,10 +508,11 @@ def plot_c3(c, r):
     fk, t = c.fk, c.fk.t
     lay = c.inputs["layout"]
     hep.style.use("ATLAS")
-    fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.25})
+    fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.1})
     ep = t[f"etaphi_{r}"]
     im = axl.pcolormesh(lay["eta_edges"], lay["phi_edges"], np.where(ep > 0, ep, np.nan).T, cmap="viridis", rasterized=True)
     fig.colorbar(im, ax=axl, pad=0.01).set_label("Cones")
+    axl.set_ylim(0, 2 * np.pi)
     axl.set_xlabel(r"$\eta_{\mathrm{cone}}$")
     axl.set_ylabel(r"$\phi_{\mathrm{cone}}$")
     em, R = RADII[r]["eta_max"], RADII[r]["r"]
@@ -519,20 +520,20 @@ def plot_c3(c, r):
         for s in (-1, 1):
             a.axvline(s * em, color="black" if a is axr else "white", linestyle="--", linewidth=1.5)
     eta = ep.sum(1)
-    axr.stairs(eta / eta.sum(), lay["eta_edges"], color="black", linewidth=1.8)
+    axr.stairs(eta, lay["eta_edges"], color="black", linewidth=1.8)
     axr.set_xlabel(r"$\eta_{\mathrm{cone}}$")
-    axr.set_ylabel("Fraction of cones")
-    axr.set_ylim(0, axr.get_ylim()[1] * 1.9)
+    axr.set_ylabel("Cones")
+    axr.set_ylim(0, eta.max() * 1.5)                                                  # room for the text above the flat top
     n_in = fk.cones(r, 0, N_CENT).sum()
     n_cut = t[f"etacut_{r}"].sum()
     n_out = t[f"outrange_{r}"].sum()
-    info(axr, [f"Random cones, R = {R:g}", "Thrown in the vertex range, then",
+    info(axr, [f"Random cones, R = {R:g}",
                rf"$|\eta| < {em:g}$ (dashed): {fmt_n(n_in)} kept, {100 * n_cut / (n_in + n_cut):.2f}% cut",
                f"Outside the vertex range: {n_out:.0f}",
-               rf"Independent cones per event: $N_{{\mathrm{{ind}}}} = \frac{{2\pi \cdot 2 \cdot {em:g}}}{{\pi \cdot {R:g}^{{2}}}}$"
-               rf" = {fk.n_ind(r):.1f}"], fs=14, x=0.1)
+               rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {R:g}^{{2}}) = {fk.n_ind(r):.1f}$ per event"],
+         fs=20, x=(1 - em) / 2 + 0.04)                                         # just right of the dashed -eta_max line
     c.header(axr, r)
-    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.12, top=0.93)
+    fig.subplots_adjust(left=0.05, right=0.98, bottom=0.12, top=0.93)
     c.save(fig, f"cones/C3_cone_position_{r}.png", adjust=False)
 
 
