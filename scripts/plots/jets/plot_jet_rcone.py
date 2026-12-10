@@ -10,8 +10,9 @@ no flow failure, |calo v2| < 0.48); the calo v2 cut events (_v2cut) are not used
 Per centrality class:
   jets per event         J(pT) = jets / events
   cone probability       P(pT) = cones / all cones (with under- and overflow)
-  independent cones      N_ind = 2 pi <Delta_eta> / (pi R^2) = 2 <Delta_eta> / R^2, <Delta_eta> the mean width of the
-                         allowed cone-centre range (pDetaAcc)
+  independent cones      N_ind = available area / cone area = 2 pi (2 eta_max) / (pi R^2) = 4 eta_max / R^2: 90.0 for
+                         R = 0.2 (|eta| < 0.9), 35.6 for R = 0.3 (|eta| < 0.8). The vertex shifts the allowed range per
+                         event, so the exact mean width (pDetaAcc of Jet-RCone) is 1.3 % smaller; not used.
   cone estimate          F(>= x) = N_ind P(>= x): cones per event above x, as if every independent cone were a jet
 
 F / J is not a fake fraction: it is about 0.6 above ~8 GeV raw in every class, peripheral included (F0), because the
@@ -45,7 +46,7 @@ Outputs, under --output-dir:
   cones/C1_cone_pt_<r>.png          subtracted cone pT per 10% class (probability per GeV), with a Gaussian of the same mean
                                     and RMS
   cones/C2_cone_width.png           RMS and mean of the subtracted cone pT, and the subtracted UE in the cone, vs centrality
-  cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance; <Delta_eta> vs centrality
+  cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance and N_ind
   spectra/S1_spectra_<r>.png        jets per event per GeV (all, in time), the cones and the mirrored cones (x N_ind),
                                     per 10% class
   fakes/F0_cone_jet_ratio_<r>.png   cones / jets vs raw threshold per 10% class and the reference (capture factor c)
@@ -82,7 +83,7 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2                                          # 2: no pDetaAcc (geometric N_ind)
 
 N_CENT = 60                                                # 1% bins, 0-60%
 CENT10 = tuple((c, c + 10) for c in range(0, 60, 10))
@@ -107,7 +108,7 @@ REF_DEFAULT = (40, 60)                                     # reference class of 
 
 EVENT_LINES = [r"$|z| < 10$ cm & MB, Good Calo-Cent", r"Calibrated sEPD $Q$, no flow failure, $|v_{2}^{\mathrm{calo}}| < 0.48$"]
 SUB_LINE = "Iterative UE subtraction with flow modulation"
-NORM_LINE = r"Cones per event: P(cone) $\times\ N_{\mathrm{ind}}$, $N_{\mathrm{ind}} = 2\langle\Delta\eta\rangle / R^{2}$"
+NORM_LINE = r"Cones per event: P(cone) $\times\ N_{\mathrm{ind}}$, $N_{\mathrm{ind}} = 2\pi \cdot 2\eta_{\mathrm{max}} / \pi R^{2}$"
 
 
 # Input
@@ -155,8 +156,6 @@ def load_run(task):
                 d[f"unsub_{r}"] = vals(f, f"h2ConeUnsubPtCent_{r}")[1:-1]
                 for s in SELS:
                     d[f"jet_{s}_{r}"] = vals(f, f"h2JetRawPtCent_{r}{SEL_SUFFIX[s]}")[1:-1]
-                sw, _, n = prof_sums(f[f"pDetaAcc_{r}"])
-                d[f"deta_{r}"] = np.stack([sw[1:-1], n[1:-1]])                       # (2, 60)
                 sw, sw2, n = prof_sums(f[f"pConeBkgPt_{r}"])
                 d[f"bkg_{r}"] = np.stack([sw[1:-1], sw2[1:-1], n[1:-1]])
                 d[f"etacut_{r}"] = f[f"hConeEtaCutCent_{r}"].values().astype(np.float64)
@@ -257,16 +256,14 @@ class Fakes:
     def jets(self, r, sel, lo, hi):
         return self.t[f"jet_{sel}_{r}"][lo:hi].sum(0)
 
-    def deta(self, r, lo, hi):
-        sw, n = self.t[f"deta_{r}"][:, lo:hi].sum(1)
-        return sw / n
-
-    def n_ind(self, r, lo, hi):
-        return 2 * self.deta(r, lo, hi) / RADII[r]["r"] ** 2
+    @staticmethod
+    def n_ind(r):
+        """Independent cones per event: the available area over the cone area, 2 pi (2 eta_max) / (pi R^2)."""
+        return 4 * RADII[r]["eta_max"] / RADII[r]["r"] ** 2
 
     def scale(self, r, lo, hi):
         """Fake jets per event per cone count: N_ind / all cones."""
-        return self.n_ind(r, lo, hi) / self.cones(r, lo, hi).sum()
+        return self.n_ind(r) / self.cones(r, lo, hi).sum()
 
     def cone_stats(self, r, lo, hi):
         c = self.cones(r, lo, hi)[1:-1]
@@ -275,8 +272,8 @@ class Fakes:
         m = (c * x).sum() / n
         rms = np.sqrt((c * (x - m) ** 2).sum() / n)
         sw, sw2, nb = self.t[f"bkg_{r}"][:, lo:hi].sum(1)
-        return {"cones": self.cones(r, lo, hi).sum(), "mean": m, "rms": rms, "bkg": sw / nb, "deta": self.deta(r, lo, hi),
-                "n_ind": self.n_ind(r, lo, hi), "events": self.events(lo, hi)}
+        return {"cones": self.cones(r, lo, hi).sum(), "mean": m, "rms": rms, "bkg": sw / nb,
+                "n_ind": self.n_ind(r), "events": self.events(lo, hi)}
 
     def mirror(self, c):
         """The negative side of a cone pT distribution (with flow) reflected to positive pT: the bin centred at x gets
@@ -507,42 +504,35 @@ def plot_c2(c):
 
 
 def plot_c3(c, r):
+    """Cone positions and the number of independent cones per event, N_ind = available area / cone area."""
     fk, t = c.fk, c.fk.t
     lay = c.inputs["layout"]
     hep.style.use("ATLAS")
-    fig, (axl, axm, axr) = plt.subplots(1, 3, figsize=(27, 8.5), gridspec_kw={"wspace": 0.3})
+    fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.25})
     ep = t[f"etaphi_{r}"]
     im = axl.pcolormesh(lay["eta_edges"], lay["phi_edges"], np.where(ep > 0, ep, np.nan).T, cmap="viridis", rasterized=True)
     fig.colorbar(im, ax=axl, pad=0.01).set_label("Cones")
     axl.set_xlabel(r"$\eta_{\mathrm{cone}}$")
     axl.set_ylabel(r"$\phi_{\mathrm{cone}}$")
-    em = RADII[r]["eta_max"]
-    for a in (axl, axm):
+    em, R = RADII[r]["eta_max"], RADII[r]["r"]
+    for a in (axl, axr):
         for s in (-1, 1):
-            a.axvline(s * em, color="black" if a is axm else "white", linestyle="--", linewidth=1.5)
+            a.axvline(s * em, color="black" if a is axr else "white", linestyle="--", linewidth=1.5)
     eta = ep.sum(1)
-    axm.stairs(eta / eta.sum(), lay["eta_edges"], color="black", linewidth=1.8)
-    axm.set_xlabel(r"$\eta_{\mathrm{cone}}$")
-    axm.set_ylabel("Fraction of cones")
-    axm.set_ylim(0, axm.get_ylim()[1] * 1.5)
+    axr.stairs(eta / eta.sum(), lay["eta_edges"], color="black", linewidth=1.8)
+    axr.set_xlabel(r"$\eta_{\mathrm{cone}}$")
+    axr.set_ylabel("Fraction of cones")
+    axr.set_ylim(0, axr.get_ylim()[1] * 1.9)
     n_in = fk.cones(r, 0, N_CENT).sum()
     n_cut = t[f"etacut_{r}"].sum()
     n_out = t[f"outrange_{r}"].sum()
-    info(axm, [f"Random cones, R = {RADII[r]['r']:g}", "Thrown in the vertex range, then",
+    info(axr, [f"Random cones, R = {R:g}", "Thrown in the vertex range, then",
                rf"$|\eta| < {em:g}$ (dashed): {fmt_n(n_in)} kept, {100 * n_cut / (n_in + n_cut):.2f}% cut",
-               f"Outside the vertex range: {n_out:.0f}"], fs=14)
-    x = np.arange(N_CENT)
-    d = div(*t[f"deta_{r}"])
-    axr.plot(x, d, "o", color=R_COLOR[r], markersize=5)
-    axr.set_xlim(0, N_CENT)
-    axr.set_xlabel("Centrality [%]")
-    axr.set_ylabel(r"$\langle\Delta\eta\rangle$ of the cone-centre range")
-    lo_, hi_ = np.nanmin(d), np.nanmax(d)
-    axr.set_ylim(lo_ - 0.02, hi_ + 0.06)
-    info(axr, ["Cone acceptance", rf"Vertex range $\cap$ $|\eta| < {em:g}$",
-               rf"$2\langle\Delta\eta\rangle / R^{{2}}$ = {2 * np.nanmean(d) / RADII[r]['r'] ** 2:.1f} cones per event"], fs=14)
+               f"Outside the vertex range: {n_out:.0f}",
+               rf"Independent cones per event: $N_{{\mathrm{{ind}}}} = \frac{{2\pi \cdot 2 \cdot {em:g}}}{{\pi \cdot {R:g}^{{2}}}}$"
+               rf" = {fk.n_ind(r):.1f}"], fs=14, x=0.1)
     c.header(axr, r)
-    fig.subplots_adjust(left=0.05, right=0.98, bottom=0.12, top=0.93)
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.12, top=0.93)
     c.save(fig, f"cones/C3_cone_position_{r}.png", adjust=False)
 
 
