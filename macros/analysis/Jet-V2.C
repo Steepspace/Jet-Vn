@@ -30,6 +30,7 @@
 
 // -- utils
 #include "myUtils.C"
+#include "JetEventSel.h"  // Calo-MBD cut, CSV, jet timing (shared with Jet-RCone)
 
 // ====================================================================
 // Standard C++ Includes
@@ -187,19 +188,6 @@ class JetV2
   static constexpr int m_bins_time = 400;
   static constexpr double m_time_max = 20;
 
-  // Timing correction and window of one radius (see the header)
-  static constexpr size_t m_n_timing_coef = 5;
-  struct Timing
-  {
-    double x_lo{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
-    double x_hi{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
-    std::array<double, m_n_timing_coef> c{};       // NOLINT(misc-non-private-member-variables-in-classes)
-    double t_lo{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
-    double t_hi{0};                                // NOLINT(misc-non-private-member-variables-in-classes)
-    bool has_f{false};                             // NOLINT(misc-non-private-member-variables-in-classes)
-    bool has_window{false};                        // NOLINT(misc-non-private-member-variables-in-classes)
-  };
-
   // Event classes after the ep_status cut: selected, flow failure (iternf jets only), cut by calo v2 (both jet types)
   enum EvClass : std::uint8_t
   {
@@ -310,7 +298,7 @@ class JetV2
   double m_calo_v2_max{0.48};
   std::string m_timing_corr_file{"none"};
   std::string m_timing_window_file{"none"};
-  std::array<Timing, m_n_radii> m_timing{};
+  std::vector<JetEventSel::Timing> m_timing;  // per radius (JetEventSel::read_timing), empty without timing files
   bool m_has_timing{false};
 
   // --- State ---
@@ -319,7 +307,7 @@ class JetV2
   std::array<QVec, N_ARMS> m_q_rec{};  // recentered, n = 2
   std::array<QVec, N_ARMS> m_q_raw{};  // raw, n = 2
   std::unique_ptr<TChain> m_chain;
-  std::unique_ptr<TProfile> m_profile_calo_mbd;
+  JetEventSel::CaloMBDCut m_calo_mbd;
 
   // Event hists
   TH1 *m_hEvent{nullptr};
@@ -369,8 +357,6 @@ class JetV2
   static int dist_pt_class(double pt);
   static int qa_cent_class(double cent);
   static std::string edge_tag(double x);
-  using CsvRows = std::vector<std::vector<std::string>>;
-  static CsvRows read_csv(const std::string &path);
 
   template <typename T, typename... Args>
   T *book(const std::string &name, Args &&...args)
@@ -390,32 +376,11 @@ class JetV2
 // Implementation
 // ====================================================================
 
-// The Calo-MBD consistency cut, as in Jet-Dijet / Jet-Anav3: total calo energy within sigma_cut standard deviations of its
-// mean at the event's MBD charge, from h2TotalCaloE_MBD of the run's event_qa file
+// The Calo-MBD consistency cut, as in Jet-Dijet / Jet-Anav3 (JetEventSel::CaloMBDCut): total calo energy within sigma_cut
+// standard deviations of its mean at the event's MBD charge, from h2TotalCaloE_MBD of the run's event_qa file
 void JetV2::setup_calo_mbd_cut()
 {
-  if (m_calo_mbd_file.empty() || !std::filesystem::exists(m_calo_mbd_file))
-  {
-    throw std::runtime_error(std::format("Calo-MBD file does not exist: '{}'", m_calo_mbd_file));
-  }
-
-  std::unique_ptr<TFile> tfile(TFile::Open(m_calo_mbd_file.c_str(), "READ"));
-  if (!tfile || tfile->IsZombie())
-  {
-    throw std::runtime_error(std::format("Could not open Calo-MBD file: {}", m_calo_mbd_file));
-  }
-
-  auto *h2 = dynamic_cast<TH2 *>(tfile->Get("h2TotalCaloE_MBD"));
-  if (!h2)
-  {
-    throw std::runtime_error(std::format("h2TotalCaloE_MBD not found in {}", m_calo_mbd_file));
-  }
-
-  TProfile *pfx = h2->ProfileX("pfx_calo_mbd_cut", 1, -1, "s");
-  pfx->SetDirectory(nullptr);
-  m_profile_calo_mbd.reset(pfx);
-
-  std::cout << std::format("Loaded h2TotalCaloE_MBD from {} (sigma cut: {:.2f})\n", m_calo_mbd_file, m_sigma_cut);
+  m_calo_mbd.load(m_calo_mbd_file, m_sigma_cut);
 }
 
 bool JetV2::check_CaloMBD() const
@@ -423,212 +388,28 @@ bool JetV2::check_CaloMBD() const
   const auto &ed = m_event_data;
   const double total_energy = ed.emcal_energy + ed.ihcal_energy + ed.ohcal_energy;
   const double mbd_total = ed.mbd_charge_south + ed.mbd_charge_north;
-
-  const int bin = m_profile_calo_mbd->FindBin(mbd_total);
-  if (bin < 1 || bin > m_profile_calo_mbd->GetNbinsX())
-  {
-    return false;
-  }
-  const double mean = m_profile_calo_mbd->GetBinContent(bin);
-  const double sigma = m_profile_calo_mbd->GetBinError(bin);
-  return sigma > 0.0 && std::abs(total_energy - mean) <= m_sigma_cut * sigma;
-}
-
-// CSV rows without the '#' comment lines; the first row is the header, every row must have as many fields
-JetV2::CsvRows JetV2::read_csv(const std::string &path)
-{
-  std::ifstream file(path);
-  if (!file)
-  {
-    throw std::runtime_error(std::format("Could not open {}", path));
-  }
-  CsvRows rows;
-  std::string line;
-  while (std::getline(file, line))
-  {
-    if (!line.empty() && line.back() == '\r')
-    {
-      line.pop_back();
-    }
-    if (line.empty() || line[0] == '#')
-    {
-      continue;
-    }
-    std::vector<std::string> fields;
-    std::stringstream ss(line);
-    std::string field;
-    while (std::getline(ss, field, ','))
-    {
-      fields.push_back(field);
-    }
-    if (!rows.empty() && fields.size() != rows[0].size())
-    {
-      throw std::runtime_error(std::format("Row {} of {} has {} fields, expected {}", rows.size(), path, fields.size(), rows[0].size()));
-    }
-    rows.push_back(std::move(fields));
-  }
-  if (rows.size() < 2)
-  {
-    throw std::runtime_error(std::format("No rows in {}", path));
-  }
-  return rows;
+  return m_calo_mbd.pass(total_energy, mbd_total);
 }
 
 // The timing correction f(x) (one 0-60 % row per radius) and the single timing window per radius (the pt_lo = pt_hi = -1
-// rows; the per-pT rows are not used). Both files or none.
+// rows; the per-pT rows are not used), JetEventSel::read_timing. Both files or none.
 void JetV2::setup_timing()
 {
-  auto is_none = [](const std::string &s) { return s.empty() || s == "none"; };
-  if (is_none(m_timing_corr_file) && is_none(m_timing_window_file))
+  if (JetEventSel::is_none(m_timing_corr_file) && JetEventSel::is_none(m_timing_window_file))
   {
     std::cout << "No timing files: no timing hists" << std::endl;
     return;
   }
-  if (is_none(m_timing_corr_file) || is_none(m_timing_window_file))
-  {
-    throw std::runtime_error("The timing cut needs both the timing correction file and the timing window file");
-  }
   std::cout << "Processing... setup_timing" << std::endl;
-
-  auto column = [](const CsvRows &rows, const std::string &name, const std::string &path)
-  {
-    const auto &hdr = rows[0];
-    auto it = std::ranges::find(hdr, name);
-    if (it == hdr.end())
-    {
-      throw std::runtime_error(std::format("No column {} in {}", name, path));
-    }
-    return static_cast<size_t>(it - hdr.begin());
-  };
-  auto number = [](const std::string &str, const std::string &path)
-  {
-    try
-    {
-      return std::stod(str);
-    }
-    catch (const std::exception &)
-    {
-      throw std::runtime_error(std::format("Bad number '{}' in {}", str, path));
-    }
-  };
-  auto radius_index = [](const std::string &tag, const std::string &path)
-  {
-    const auto it = std::ranges::find(m_radius_tag, tag);
-    if (it == m_radius_tag.end())
-    {
-      throw std::runtime_error(std::format("Unknown radius {} in {}", tag, path));
-    }
-    return static_cast<size_t>(it - m_radius_tag.begin());
-  };
-
-  // f(x)
-  {
-    const std::string &path = m_timing_corr_file;
-    const CsvRows rows = read_csv(path);
-    const size_t i_r = column(rows, "radius", path);
-    const size_t i_clo = column(rows, "cent_lo", path);
-    const size_t i_chi = column(rows, "cent_hi", path);
-    const size_t i_xlo = column(rows, "x_lo", path);
-    const size_t i_xhi = column(rows, "x_hi", path);
-    std::array<size_t, m_n_timing_coef> i_c{};
-    for (size_t i = 0; i < m_n_timing_coef; ++i)
-    {
-      i_c[i] = column(rows, std::format("c{}", i), path);
-    }
-    for (size_t row = 1; row < rows.size(); ++row)
-    {
-      const auto &f = rows[row];
-      const size_t ir = radius_index(f[i_r], path);
-      Timing &tm = m_timing[ir];
-      if (tm.has_f)
-      {
-        throw std::runtime_error(std::format("Two rows for {} in {}: Jet-V2 uses one 0-60% f(x) per radius", m_radius_tag[ir], path));
-      }
-      if (number(f[i_clo], path) > 0 || number(f[i_chi], path) < m_cent_max)
-      {
-        throw std::runtime_error(std::format("Row {} of {} does not cover 0-{}%: Jet-V2 uses one 0-60% f(x) per radius", row, path, m_cent_max));
-      }
-      tm.x_lo = number(f[i_xlo], path);
-      tm.x_hi = number(f[i_xhi], path);
-      if (!(tm.x_lo < tm.x_hi))
-      {
-        throw std::runtime_error(std::format("Row {} of {}: x_lo {} must be below x_hi {}", row, path, tm.x_lo, tm.x_hi));
-      }
-      for (size_t i = 0; i < m_n_timing_coef; ++i)
-      {
-        tm.c[i] = number(f[i_c[i]], path);
-      }
-      tm.has_f = true;
-    }
-  }
-
-  // single window
-  {
-    const std::string &path = m_timing_window_file;
-    const CsvRows rows = read_csv(path);
-    const size_t i_r = column(rows, "radius", path);
-    const size_t i_plo = column(rows, "pt_lo", path);
-    const size_t i_phi = column(rows, "pt_hi", path);
-    const size_t i_tlo = column(rows, "t_lo", path);
-    const size_t i_thi = column(rows, "t_hi", path);
-    for (size_t row = 1; row < rows.size(); ++row)
-    {
-      const auto &f = rows[row];
-      if (number(f[i_plo], path) != -1 || number(f[i_phi], path) != -1)
-      {
-        continue;  // a per-pT window
-      }
-      const size_t ir = radius_index(f[i_r], path);
-      Timing &tm = m_timing[ir];
-      if (tm.has_window)
-      {
-        throw std::runtime_error(std::format("Two single windows (pt_lo = pt_hi = -1) for {} in {}", m_radius_tag[ir], path));
-      }
-      tm.t_lo = number(f[i_tlo], path);
-      tm.t_hi = number(f[i_thi], path);
-      if (!(tm.t_lo < tm.t_hi))
-      {
-        throw std::runtime_error(std::format("Row {} of {}: t_lo {} must be below t_hi {}", row, path, tm.t_lo, tm.t_hi));
-      }
-      tm.has_window = true;
-    }
-  }
-
-  for (size_t ir = 0; ir < m_n_radii; ++ir)
-  {
-    const Timing &tm = m_timing[ir];
-    if (!tm.has_f)
-    {
-      throw std::runtime_error(std::format("No timing correction for {} in {}", m_radius_tag[ir], m_timing_corr_file));
-    }
-    if (!tm.has_window)
-    {
-      throw std::runtime_error(std::format("No single timing window for {} in {}", m_radius_tag[ir], m_timing_window_file));
-    }
-    std::cout << std::format("Timing {}: f x in [{:.3f}, {:.3f}], c = {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}; window [{:.4f}, {:.4f}] ns\n",
-                             m_radius_tag[ir], tm.x_lo, tm.x_hi, tm.c[0], tm.c[1], tm.c[2], tm.c[3], tm.c[4], tm.t_lo, tm.t_hi);
-  }
+  m_timing = JetEventSel::read_timing(m_timing_corr_file, m_timing_window_file,
+                                      std::vector<std::string>(m_radius_tag.begin(), m_radius_tag.end()), m_cent_max);
   m_has_timing = true;
 }
 
 // t_corr = t - t0 - f(clamp(x, x_lo, x_hi)) of jet j; NaN if t, t0 or x is not finite
 double JetV2::time_corr(size_t ir, const JetData &jd, size_t j) const
 {
-  const double t = (*jd.t)[j];
-  const double x = (*jd.ohcal_frac)[j];
-  const double t0 = m_event_data.t0;
-  if (!std::isfinite(t) || !std::isfinite(x) || !std::isfinite(t0))
-  {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  const Timing &tm = m_timing[ir];
-  const double xc = std::clamp(x, tm.x_lo, tm.x_hi);
-  double f = 0;
-  for (size_t i = m_n_timing_coef; i-- > 0;)
-  {
-    f = f * xc + tm.c[i];
-  }
-  return t - t0 - f;
+  return JetEventSel::time_corr(m_timing[ir], (*jd.t)[j], (*jd.ohcal_frac)[j], m_event_data.t0);
 }
 
 void JetV2::setup_chain()
