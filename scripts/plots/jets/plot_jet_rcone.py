@@ -546,39 +546,43 @@ def plot_c3(c, r):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def plot_s1(c, r):
+    """Jets and cones per event per GeV per 10% class; the description and the legend in a column right of the grid."""
     fk = c.fk
     hep.style.use("ATLAS")
-    fig, axes = plt.subplots(2, 3, figsize=(24, 14), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05, "hspace": 0.05})
+    fig, axes = plt.subplots(2, 3, figsize=(30, 14), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05, "hspace": 0.05})
     k = 4
     e = fk.edges[::k]
     w = np.diff(e)
-    for i, ((lo, hi), ax) in enumerate(zip(CENT10, axes.flat)):
+    for (lo, hi), ax in zip(CENT10, axes.flat):
         ev = fk.events(lo, hi)
         sc = fk.scale(r, lo, hi)
-        for mirror, col, lab in ((False, CONE_COLOR, "Random cones (UE fluctuations + real jets)"),
-                                 (True, MIRROR_COLOR, "Mirrored negative side (UE fluctuations only)")):
+        for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
+                                 (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
             cn = fk.cone_counts(r, lo, hi, mirror)[1:-1].reshape(-1, k).sum(1)
-            fv, fe = cn * sc / w, np.sqrt(cn) * sc / w
-            ok = cn > 0
-            ax.bar(0.5 * (e[1:] + e[:-1])[ok], 2 * fe[ok], bottom=(fv - fe)[ok], width=w[ok], color=col, alpha=0.3, lw=0)
-            ax.stairs(np.where(ok, fv, np.nan), e, color=col, linewidth=1.6, label=lab)
+            ax.stairs(np.where(cn > 0, cn * sc / w, np.nan), e, color=col, linewidth=2, label=lab)
         for s, ls in (("all", "-"), ("tw", "--")):
             j = fk.jets(r, s, lo, hi)[1:-1].reshape(-1, k).sum(1)
-            ax.stairs(np.where(j > 0, j / ev / w, np.nan), e, color="black", linestyle=ls, linewidth=1.8, label=SEL_LABEL[s])
+            ax.stairs(np.where(j > 0, j / ev / w, np.nan), e, color="black", linestyle=ls, linewidth=2, label=SEL_LABEL[s])
         ax.axvspan(-30, fk.complete[r], color="0.85", lw=0, zorder=0)
         ax.set_yscale("log")
-        ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=20, fontweight="bold")
+        ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
     ax0 = axes.flat[0]
     ax0.set_xlim(-5, 60)
     ax0.set_ylim(1e-9, 50)
-    info(ax0, [*cone_lines(r), SUB_LINE, *EVENT_LINES, NORM_LINE, c.complete_line(r)], fs=13, y=0.80)
-    axes.flat[1].legend(loc="lower left", fontsize=14, frameon=False)
+    em = RADII[r]["eta_max"]
+    info(axes.flat[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
+                        "Iterative UE subtraction", "with flow modulation", EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure",
+                        r"$|v_{2}^{\mathrm{calo}}| < 0.48$", r"Cones per event: P(cone) $\times\ N_{\mathrm{ind}}$",
+                        rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {RADII[r]['r']:g}^{{2}}) = {fk.n_ind(r):.1f}$",
+                        f"Grey: jet sample incomplete", rf"(raw $p_{{T}} < {fk.complete[r]:g}$ GeV)"],
+         x=1.04, y=1.0, fs=21)
+    axes.flat[5].legend(loc="lower left", bbox_to_anchor=(1.03, 0.0), fontsize=21, frameon=False, handlelength=1.8)
     for ax in axes[1]:
         ax.set_xlabel(RAW_PT)
     for ax in axes[:, 0]:
         ax.set_ylabel("Jets (or cones) per event per GeV")
     c.header(axes.flat[2], r)
-    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.95)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.08, top=0.95)
     c.save(fig, f"spectra/S1_spectra_{r}.png", adjust=False)
 
 
