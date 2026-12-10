@@ -741,11 +741,16 @@ def plot_f3(c, r):
 # Runs
 # ---------------------------------------------------------------------------------------------------------------------
 
+R1_STYLE = {("r02", 0): "#e41a1c", ("r02", 1): "#ff7f00", ("r03", 0): "#377eb8", ("r03", 1): "#4daf4a"}   # (radius, 20% class)
+
+
 def plot_r1(c):
+    """Mean and RMS of the subtracted cone pT per run, 0-20% and 20-40%, both radii; text and legend right of the axes."""
     pr = c.inputs["per_run"]
     hep.style.use("ATLAS")
-    fig, axes = plt.subplots(2, 1, figsize=(16, 11), sharex=True, gridspec_kw={"hspace": 0.06})
+    fig, axes = plt.subplots(2, 1, figsize=(20, 11), sharex=True, gridspec_kw={"hspace": 0.06})
     x = np.arange(len(c.runs))
+    vals = ([], [])
     for r in RADII:
         mom = pr[f"mom_{r}"]                                                          # (runs, 3 classes, 3)
         for ic in (0, 1):
@@ -753,22 +758,28 @@ def plot_r1(c):
             mean = div(s1, n)
             rms = np.sqrt(np.maximum(div(s2, n) - mean ** 2, 0))
             lab = rf"$R = {RADII[r]['r']:g}$, {CENT20[ic][0]}-{CENT20[ic][1]}%"
-            mk = R_MARKER[r]
-            kw = dict(color=R_COLOR[r], markersize=2.5, linestyle="none", alpha=0.8 if ic == 0 else 0.45)
-            axes[0].plot(x, mean, mk, **kw, label=lab)
-            axes[1].plot(x, rms, mk, **kw, label=lab)
+            kw = dict(color=R1_STYLE[(r, ic)], markersize=3.5, linestyle="none")
+            axes[0].plot(x, mean, R_MARKER[r], **kw, label=lab)
+            axes[1].plot(x, rms, R_MARKER[r], **kw)
+            vals[0].append(mean)
+            vals[1].append(rms)
+    for ax, v in zip(axes, vals):
+        v = np.concatenate(v)
+        v = v[np.isfinite(v)]
+        pad = 0.05 * (v.max() - v.min())
+        ax.set_ylim(v.min() - pad, v.max() + pad)
     axes[0].axhline(0, color="gray", linestyle=":")
+    axes[0].set_xlim(-0.5, len(x) - 0.5)
     axes[0].set_ylabel("Mean subtracted cone $p_{T}$ [GeV]")
     axes[1].set_ylabel("RMS [GeV]")
     axes[1].set_xlabel("Run index (run order)")
-    lo, hi = axes[0].get_ylim()
-    axes[0].set_ylim(lo, hi + 0.8 * (hi - lo))
-    info(axes[0], ["Random cones per run", SUB_LINE, *EVENT_LINES], fs=13)
-    axes[0].legend(loc="upper right", fontsize=13, frameon=False, ncol=2, markerscale=3)
-    lo, hi = axes[1].get_ylim()
-    axes[1].set_ylim(lo, hi + 0.3 * (hi - lo))
+    info(axes[0], ["Random cones per run", "Iterative UE subtraction", "with flow modulation", EVENT_LINES[0],
+                   r"Calibrated sEPD $Q$, no flow failure",
+                   r"$|v_{2}^{\mathrm{calo}}| < 0.48$"], x=1.02, y=1.0, fs=18)
+    axes[1].legend(*axes[0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=18,
+                   frameon=False, markerscale=3, handletextpad=0.3)
     c.header(axes[0])
-    fig.subplots_adjust(left=0.09, right=0.98, bottom=0.08, top=0.95)
+    fig.subplots_adjust(left=0.07, right=0.74, bottom=0.08, top=0.95)
     c.save(fig, "runs/R1_runs.png", adjust=False)
 
 
