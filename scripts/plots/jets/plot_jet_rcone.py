@@ -444,9 +444,10 @@ RAW_PT = r"$p_{T}$ (UE-subtracted, no JES) [GeV]"
 # ---------------------------------------------------------------------------------------------------------------------
 
 def plot_c1(c, r):
+    """Subtracted cone pT per 10% class; the description and the legend in a column right of the axes."""
     fk = c.fk
     hep.style.use("ATLAS")
-    fig, ax = plt.subplots(figsize=(11, 9))
+    fig, ax = plt.subplots(figsize=(17, 9))
     k = 4                                                                             # 1 GeV bins
     e = fk.edges[::k]
     for i, (lo, hi) in enumerate(CENT10):
@@ -454,52 +455,56 @@ def plot_c1(c, r):
         n_all = cnt.sum()
         v = cnt[1:-1].reshape(-1, k).sum(1) / n_all / np.diff(e)
         st = fk.cone_stats(r, lo, hi)
-        ax.stairs(np.where(v > 0, v, np.nan), e, color=COL10[i], linewidth=1.8,
+        ax.stairs(np.where(v > 0, v, np.nan), e, color=COL10[i], linewidth=2,
                   label=rf"{lo}-{hi}%: $\mu$ = {st['mean']:.2f}, RMS = {st['rms']:.2f} GeV")
         x = np.linspace(-30, 60, 600)
         ax.plot(x, np.exp(-0.5 * ((x - st["mean"]) / st["rms"]) ** 2) / (np.sqrt(2 * np.pi) * st["rms"]), color=COL10[i],
-                linestyle=":", linewidth=1.2)
+                linestyle=":", linewidth=1.4)
     ax.set_yscale("log")
     ax.set_xlim(-20, 45)
-    ax.set_ylim(1e-10, 10)
+    ax.set_ylim(1e-10, 3)
     ax.set_xlabel(f"Cone {RAW_PT}")
     ax.set_ylabel("Probability per GeV")
     info(ax, [f"Random cones, R = {RADII[r]['r']:g}", SUB_LINE, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
-              *EVENT_LINES, "Dotted: Gaussian with the same mean and RMS"], fs=13)
-    ax.legend(loc="lower left", fontsize=13, frameon=False)
+              EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
+              "Dotted: Gaussian with the same", "mean and RMS"], x=1.03, y=1.0, fs=19)
+    ax.legend(loc="lower left", bbox_to_anchor=(1.02, 0.0), fontsize=18, frameon=False, handlelength=1.5)
     c.header(ax, r)
-    c.save(fig, f"cones/C1_cone_pt_{r}.png")
+    fig.subplots_adjust(left=0.08, right=0.6, bottom=0.11, top=0.93)
+    c.save(fig, f"cones/C1_cone_pt_{r}.png", adjust=False)
 
 
 def plot_c2(c):
     fk = c.fk
     hep.style.use("ATLAS")
-    fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.22})
+    fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.2})
     x = np.arange(N_CENT)
+    top = {}
     for r in RADII:
         st = [fk.cone_stats(r, b, b + 1) for b in x]
         rms = np.array([s["rms"] for s in st])
         mean = np.array([s["mean"] for s in st])
         bkg = np.array([s["bkg"] for s in st])
+        top[r] = (np.nanmax(rms), np.nanmax(bkg))
         lab = rf"$R = {RADII[r]['r']:g}$"
-        axl.plot(x, rms, R_MARKER[r], color=R_COLOR[r], markersize=6, label=f"{lab}: RMS")
-        axl.plot(x, mean, R_MARKER[r], color=R_COLOR[r], markersize=6, mfc="none", label=f"{lab}: mean")
-        axr.plot(x, bkg, R_MARKER[r], color=R_COLOR[r], markersize=6, label=lab)
+        axl.plot(x, rms, R_MARKER[r], color=R_COLOR[r], markersize=7, label=f"{lab}: RMS")
+        axl.plot(x, mean, R_MARKER[r], color=R_COLOR[r], markersize=7, mfc="none", label=f"{lab}: mean")
+        axr.plot(x, bkg, R_MARKER[r], color=R_COLOR[r], markersize=7, label=lab)
     axl.axhline(0, color="gray", linestyle=":")
     axl.set_ylabel(f"Subtracted cone $p_{{T}}$ [GeV]")
     axr.set_ylabel(r"$\langle p_{T}^{\mathrm{unsub}} - p_{T}^{\mathrm{sub}} \rangle$ in the cone [GeV]")
     for a in (axl, axr):
         a.set_xlim(0, N_CENT)
         a.set_xlabel("Centrality [%]")
-    lo, hi = axl.get_ylim()
-    axl.set_ylim(min(lo, -0.5), hi * 1.45)
-    axr.set_ylim(0, axr.get_ylim()[1] * 1.35)
-    info(axl, ["Random cones: subtracted pT", SUB_LINE, *EVENT_LINES, "Per 1% centrality bin"], fs=14, x=0.97, ha="right")
-    axl.legend(loc="upper right", fontsize=14, frameon=False, bbox_to_anchor=(1.0, 0.68))
-    info(axr, ["Subtracted UE in the cone", "Per 1% centrality bin"], fs=14, x=0.97, ha="right")
-    axr.legend(loc="upper left", fontsize=14, frameon=False)
+    axl.set_ylim(-0.25, 1.35 * max(t[0] for t in top.values()))
+    axr.set_ylim(0, 1.12 * max(t[1] for t in top.values()))
+    info(axl, ["Random cones: subtracted pT", SUB_LINE, EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure, $|v_{2}^{\mathrm{calo}}| < 0.48$",
+               "Per 1% centrality bin"], fs=18, x=0.97, ha="right")
+    axl.legend(loc="lower left", fontsize=18, frameon=False, ncol=2, bbox_to_anchor=(0.0, 0.12), columnspacing=1.0)
+    info(axr, ["Subtracted UE in the cone", "Per 1% centrality bin"], fs=18, x=0.97, ha="right")
+    axr.legend(loc="upper right", fontsize=18, frameon=False, bbox_to_anchor=(1.0, 0.8))
     c.header(axr)
-    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.93)
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.12, top=0.93)
     c.save(fig, "cones/C2_cone_width.png", adjust=False)
 
 
