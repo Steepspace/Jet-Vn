@@ -60,8 +60,8 @@ python3 utils.py f4a -i files/run3auau/runs.list --calib files/calibrations.txt 
 
 ---
 
-## 4. Jet Analysis (`jetAnav3`, `jetDijet`, `jetV2`, `jetJES`)
-Runs the `Jet-Anav3` / `Jet-Dijet` / `Jet-V2` / `Jet-JES` binaries (`macros/analysis/`) over the TTree files produced by the `f4a` step. `jetV2` (jet v2 scalar product with the sEPD, `tasks/jet-v2-sp.md`) takes `-i2/--calo-mbd-list`, `--sigma-cut`, `--calo-v2-max` (default 0.48, both jet types) and the optional pair `--timing-corr-file` / `--timing-window-file` (the in-time `_tw` hists); it applies no jet pT cut (`-j` is ignored).
+## 4. Jet Analysis (`jetAnav3`, `jetDijet`, `jetV2`, `jetRCone`, `jetJES`)
+Runs the `Jet-Anav3` / `Jet-Dijet` / `Jet-V2` / `Jet-RCone` / `Jet-JES` binaries (`macros/analysis/`) over the TTree files produced by the `f4a` step. `jetV2` (jet v2 scalar product with the sEPD, `tasks/jet-v2-sp.md`) takes `-i2/--calo-mbd-list`, `--sigma-cut`, `--calo-v2-max` (default 0.48, both jet types) and the optional pair `--timing-corr-file` / `--timing-window-file` (the in-time `_tw` hists); it applies no jet pT cut (`-j` is ignored). `jetRCone` (random cones vs iter jets for the fake jet fraction, `tasks/jet-random-cone-fakes.md`; needs trees made with `f4a --do-rcone`) takes the same arguments as `jetV2`.
 
 **Usage:**
 ```bash

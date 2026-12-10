@@ -74,7 +74,7 @@ def run_jet_jobs(args, version):
         manager.add_file_to_check(args.calo_mbd_list)
         if args.timing_corr_file:
             manager.add_file_to_check(args.timing_corr_file)
-    elif version == "jetV2":
+    elif version in ("jetV2", "jetRCone"):
         manager.add_file_to_check(args.calo_mbd_list)
         if bool(args.timing_corr_file) != bool(args.timing_window_file):
             manager.logger.critical("The timing cut needs both --timing-corr-file and --timing-window-file")
@@ -127,12 +127,12 @@ def run_jet_jobs(args, version):
         init_log['Timing Correction File'] = Path(args.timing_corr_file).resolve() if args.timing_corr_file else "Not Provided (no corrected timing hists)"
         init_log['Jet Type'] = args.jet_type
         init_log['Calo v2 Max (iter)'] = args.calo_v2_max if args.calo_v2_max > 0 else "no cut"
-    elif version == "jetV2":
+    elif version in ("jetV2", "jetRCone"):
         # no jet pT cut in the binary: every stored jet (calibrated pT >= 10 GeV in the trees) is filled
         del init_log['Jet pT Min']
         init_log['Calo-MBD List'] = Path(args.calo_mbd_list).resolve()
         init_log['Sigma Cut'] = args.sigma_cut
-        init_log['Calo v2 Max (both jet types)'] = args.calo_v2_max if args.calo_v2_max > 0 else "no cut"
+        init_log['Calo v2 Max (both jet types)' if version == "jetV2" else 'Calo v2 Max (cones and jets)'] = args.calo_v2_max if args.calo_v2_max > 0 else "no cut"
         init_log['Timing Correction File'] = Path(args.timing_corr_file).resolve() if args.timing_corr_file else "Not Provided (no timing cut hists)"
         init_log['Timing Window File'] = Path(args.timing_window_file).resolve() if args.timing_window_file else "Not Provided (no timing cut hists)"
     elif version == "jetJES":
@@ -258,8 +258,8 @@ def run_jet_jobs(args, version):
         timing_corr = str(Path(args.timing_corr_file).resolve()) if args.timing_corr_file else "none"
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.jet_pt_raw_min} {args.sigma_cut} {args.pt_sub_min_r02} {args.pt_sub_min_r03} {timing_corr} {args.jet_type} {args.calo_v2_max}"
         queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
-    elif version == "jetV2":
-        # the timing files are read in place by the jobs: pass absolute paths
+    elif version in ("jetV2", "jetRCone"):
+        # the timing files are read in place by the jobs: pass absolute paths (Jet-V2 and Jet-RCone take the same arguments)
         timing_files = " ".join(str(Path(f).resolve()) if f else "none" for f in (args.timing_corr_file, args.timing_window_file))
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output {args.sigma_cut} {args.calo_v2_max} {timing_files}"
         queue_arg = "input_tree_list,input_calo_mbd from jobs.list"
@@ -279,6 +279,9 @@ def jetDijet_jobs(args):
 
 def jetV2_jobs(args):
     run_jet_jobs(args, "jetV2")
+
+def jetRCone_jobs(args):
+    run_jet_jobs(args, "jetRCone")
 
 def jetJES_jobs(args):
     run_jet_jobs(args, "jetJES")
@@ -343,6 +346,20 @@ def setup_jetAna_subparsers(subparsers):
     for action in jetV2._actions:  # pylint: disable=protected-access
         if action.dest == 'myinstall':
             action.help = 'Local install directory sourced via setup_local.sh, or "none". Default: none (Jet-V2 links only ROOT).'
+
+    jetRCone = subparsers.add_parser('jetRCone', help='jetRCone condor jobs (random cones vs iter jets, R = 0.2 / 0.3, for the fake jet fraction; trees made with f4a --do-rcone; tasks/jet-random-cone-fakes.md).')
+    add_common_args(jetRCone, "RCone")
+    add_build_args(jetRCone)
+    jetRCone.add_argument('-i2', '--calo-mbd-list', '--event-qa-list', dest='calo_mbd_list', type=str, required=True, help='List of Calo-MBD / Event QA files (one <run>.root per run).')
+    jetRCone.add_argument('--sigma-cut', type=float, default=3.5, help='Calo-MBD consistency cut in sigma. Default: 3.5')
+    jetRCone.add_argument('--calo-v2-max', type=float, default=0.48, help='Skip events with |calo_v2_iter| >= this (cones and jets; the cut events fill the _v2cut hists). <= 0: no cut. Default: %(default)s')
+    jetRCone.add_argument('--timing-corr-file', type=str, default=None, help='Jet timing correction f(x): one 0-60%% row per radius (files/calib/timing_dijet_fit_iter.csv). Needs --timing-window-file; together they fill the in-time jet (_tw) hists. (Optional)')
+    jetRCone.add_argument('--timing-window-file', type=str, default=None, help='Jet timing windows; the single window per radius (pt_lo = pt_hi = -1) is used (files/calib/timing_window_dijet_iter.csv). Needs --timing-corr-file. (Optional)')
+    # Jet-RCone links only ROOT, so the worker needs no local install (--myinstall PATH still overrides)
+    jetRCone.set_defaults(func=jetRCone_jobs, myinstall='none')
+    for action in jetRCone._actions:  # pylint: disable=protected-access
+        if action.dest == 'myinstall':
+            action.help = 'Local install directory sourced via setup_local.sh, or "none". Default: none (Jet-RCone links only ROOT).'
 
     jetJES = subparsers.add_parser('jetJES', help='jetJES condor jobs (data+MC overlay, p+p MC or HIJING embedded MC JES, all pT-hat samples of the input list in one submission).')
     add_common_args(jetJES, "JES")
