@@ -82,6 +82,10 @@ void Fun4All_ZDC(const std::string &infile_dst_calofit,
   caZDC->set_builder_type(buildertype);
   caZDC->set_processing_type(CaloWaveformProcessing::FUNCFIT);
   caZDC->set_funcfit_type(2);
+  // as in macros/common/Calo_Calib.C (12-09): fixed FermiExp decay time for the SMD strips from the CDB (ZDC_SMD_TAU)
+  caZDC->set_fixed_tau_from_cdb(true);
+  // SMD strips with a fixed tau are fit from 3 samples before the peak; ZDC towers get a pile-up flag in the isBadChi2 status bit
+  caZDC->set_pileup_check(30, 0.05, 20, 2);
   se->registerSubsystem(caZDC);
 
   // MBD Reconstruction: MbdOut t0 for the ZdcReco satellite correction (must run before ZdcReco)
