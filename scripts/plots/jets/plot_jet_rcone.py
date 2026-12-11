@@ -43,13 +43,13 @@ Errors: Poisson on the cone counts and on the jet counts, added in quadrature fo
 propagates the class ratio and the reference ratio as independent.
 
 Outputs, under --output-dir:
-  cones/C1_cone_pt_<r>.png          subtracted cone pT per 10% class (probability per GeV), with a Gaussian of the same mean
+  cones/C1_cone_pt_<r>.png          subtracted cone pT per 20% class (probability per GeV), with a Gaussian of the same mean
                                     and RMS
   cones/C2_cone_width.png           RMS and mean of the subtracted cone pT, and the subtracted UE in the cone, vs centrality
   cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance and N_ind
-  spectra/S1_spectra_<r>.png        jets per event per GeV (all, in time), the cones and the mirrored cones (x N_ind),
-                                    per 10% class
-  fakes/F0_cone_jet_ratio_<r>.png   cones / jets vs raw threshold per 10% class and the reference (capture factor c)
+  spectra/S1_spectra_<r>.png        in-time jets per GeV, the cones and the mirrored cones (x N_ind),
+                                    per 20% class
+  fakes/F0_cone_jet_ratio_<r>.png   cones / in-time jets vs raw pT (1 GeV bins) per 20% class
   fakes/F1_fake_frac_raw_<r>_<sel>.png    fake fraction vs raw threshold per 10% class: mirror and peripheral-calibrated;
                                           <sel> = all, tw (in-time jets)
   fakes/F2_fake_frac_calib_<r>_<sel>.png  the same vs calibrated threshold per 20% class
@@ -444,22 +444,22 @@ RAW_PT = r"$p_{T}$ (UE-subtracted, no JES) [GeV]"
 # ---------------------------------------------------------------------------------------------------------------------
 
 def plot_c1(c, r):
-    """Subtracted cone pT per 10% class; the description and the legend in a column right of the axes."""
+    """Subtracted cone pT per 20% class; the description and the legend in a column right of the axes."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(17, 9))
     k = 4                                                                             # 1 GeV bins
     e = fk.edges[::k]
-    for i, (lo, hi) in enumerate(CENT10):
+    for i, (lo, hi) in enumerate(CENT20):
         cnt = fk.cones(r, lo, hi)
         n_all = cnt.sum()
         v = cnt[1:-1].reshape(-1, k).sum(1) / n_all / np.diff(e)
         st = fk.cone_stats(r, lo, hi)
-        ax.stairs(np.where(v > 0, v, np.nan), e, color=COL10[i], linewidth=2,
+        ax.stairs(np.where(v > 0, v, np.nan), e, color=COL20[i], linewidth=2.5,
                   label=rf"{lo}-{hi}%: $\mu$ = {st['mean']:.2f}, RMS = {st['rms']:.2f} GeV")
         x = np.linspace(-30, 60, 600)
-        ax.plot(x, np.exp(-0.5 * ((x - st["mean"]) / st["rms"]) ** 2) / (np.sqrt(2 * np.pi) * st["rms"]), color=COL10[i],
-                linestyle=":", linewidth=1.4)
+        ax.plot(x, np.exp(-0.5 * ((x - st["mean"]) / st["rms"]) ** 2) / (np.sqrt(2 * np.pi) * st["rms"]), color=COL20[i],
+                linestyle=":", linewidth=1.8)
     ax.set_yscale("log")
     ax.set_xlim(-20, 45)
     ax.set_ylim(1e-10, 3)
@@ -546,43 +546,42 @@ def plot_c3(c, r):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def plot_s1(c, r):
-    """Jets and cones per event per GeV per 10% class; the description and the legend in a column right of the grid."""
+    """Jets and cones per GeV per 20% class (counts, not per event: the class's events cancel in the comparison); the
+    description and the legend in a column right of the row."""
     fk = c.fk
     hep.style.use("ATLAS")
-    fig, axes = plt.subplots(2, 3, figsize=(30, 14), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05, "hspace": 0.05})
+    fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
     k = 4
     e = fk.edges[::k]
     w = np.diff(e)
-    for (lo, hi), ax in zip(CENT10, axes.flat):
-        ev = fk.events(lo, hi)
-        sc = fk.scale(r, lo, hi)
+    for (lo, hi), ax in zip(CENT20, axes.flat):
+        sc = fk.n_ind(r)                                            # one cone per event: cones x N_ind
         for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
                                  (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
             cn = fk.cone_counts(r, lo, hi, mirror)[1:-1].reshape(-1, k).sum(1)
             ax.stairs(np.where(cn > 0, cn * sc / w, np.nan), e, color=col, linewidth=2, label=lab)
-        for s, ls in (("all", "-"), ("tw", "--")):
-            j = fk.jets(r, s, lo, hi)[1:-1].reshape(-1, k).sum(1)
-            ax.stairs(np.where(j > 0, j / ev / w, np.nan), e, color="black", linestyle=ls, linewidth=2, label=SEL_LABEL[s])
+        j = fk.jets(r, "tw", lo, hi)[1:-1].reshape(-1, k).sum(1)                 # in-time jets (nominal)
+        ax.stairs(np.where(j > 0, j / w, np.nan), e, color="black", linewidth=2, label=SEL_LABEL["tw"])
         ax.axvspan(-30, fk.complete[r], color="0.85", lw=0, zorder=0)
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
     ax0 = axes.flat[0]
     ax0.set_xlim(-5, 60)
-    ax0.set_ylim(1e-9, 50)
+    ax0.set_ylim(1, 1e12)
     em = RADII[r]["eta_max"]
     info(axes.flat[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
                         "Iterative UE subtraction", "with flow modulation", EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure",
-                        r"$|v_{2}^{\mathrm{calo}}| < 0.48$", r"Cones per event: P(cone) $\times\ N_{\mathrm{ind}}$",
+                        r"$|v_{2}^{\mathrm{calo}}| < 0.48$", r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
                         rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {RADII[r]['r']:g}^{{2}}) = {fk.n_ind(r):.1f}$",
                         f"Grey: jet sample incomplete", rf"(raw $p_{{T}} < {fk.complete[r]:g}$ GeV)"],
          x=1.04, y=1.0, fs=21)
-    axes.flat[5].legend(loc="lower left", bbox_to_anchor=(1.03, 0.0), fontsize=21, frameon=False, handlelength=1.8)
-    for ax in axes[1]:
+    axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=21, frameon=False, handlelength=1.8,
+                   labelspacing=0.3)
+    for ax in axes:
         ax.set_xlabel(RAW_PT)
-    for ax in axes[:, 0]:
-        ax.set_ylabel("Jets (or cones) per event per GeV")
-    c.header(axes.flat[2], r)
-    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.08, top=0.95)
+    axes[0].set_ylabel("Jets (or cones) per GeV")
+    c.header(axes[2], r)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
     c.save(fig, f"spectra/S1_spectra_{r}.png", adjust=False)
 
 
@@ -599,29 +598,38 @@ def band(ax, x, v, e, col, lab, lw=1.8, **kw):
 
 
 def plot_f0(c, r):
-    """Cones / jets vs raw threshold per 10% class, with the capture factor of the reference class."""
+    """Cones x N_ind / in-time jets (the nominal selection) vs raw pT in 1 GeV bins per 20% class; bins independent.
+    Standalone: no reference / capture-factor wording. Text and legend in a column right of the axes."""
     fk = c.fk
     hep.style.use("ATLAS")
-    fig, axes = plt.subplots(1, 2, figsize=(22, 9), sharey=True, gridspec_kw={"wspace": 0.05})
-    xs = raw_thresholds(fk, r)
-    for s, ax in zip(SELS, axes):
-        for i, (lo, hi) in enumerate(CENT10):
-            rows = np.array([frac(*fk.raw_cum(r, s, lo, hi, x)) for x in xs])
-            band(ax, xs, rows[:, 0], rows[:, 1], COL10[i], f"{lo}-{hi}%")
-        rows = np.array([frac(*fk.raw_cum(r, s, *fk.ref, x)) for x in xs])
-        band(ax, xs, rows[:, 0], rows[:, 1], "black", f"Reference {fk.ref[0]}-{fk.ref[1]}%: capture factor $c$", lw=2.8)
-        ax.axhline(1, color="gray", linestyle="--")
-        ax.set_xlim(xs[0], RAW_THR_MAX)
-        ax.set_ylim(0, 2.2)
-        ax.set_xlabel(r"Raw threshold $x$: " + RAW_PT)
-        ax.text(0.96, 0.95, SEL_LABEL[s], transform=ax.transAxes, ha="right", va="top", fontsize=20, fontweight="bold")
-    axes[0].set_ylabel(r"Cones / jets: $N_{\mathrm{ind}}\,P(\mathrm{cone} \geq x)\,/\,J(\geq x)$")
-    info(axes[0], ["Random-cone tail over the jets", *cone_lines(r)[1:], SUB_LINE, *EVENT_LINES,
-                   "Flat in centrality: the cone tail is real jets", "captured by the cones (not a fake fraction)",
-                   "Band: Poisson errors (cones and jets)"], fs=13)
-    axes[1].legend(loc="upper left", fontsize=13, frameon=False, ncol=2)
-    c.header(axes[1], r)
-    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.94)
+    fig, ax = plt.subplots(figsize=(20, 10))
+    k = 4                                                                             # 4 x 0.25 GeV = 1 GeV bins
+    e = fk.edges[:len(fk.edges) - (len(fk.edges) - 1) % k][::k]
+    xc = 0.5 * (e[1:] + e[:-1])
+    sel = (e[:-1] >= fk.complete[r]) & (e[1:] <= RAW_THR_MAX)                         # complete jet sample
+    s = "tw"
+
+    def ratio(lo, hi):
+        n = (len(e) - 1) * k
+        cn = fk.cone_counts(r, lo, hi)[1:-1][:n].reshape(-1, k).sum(1)
+        j = fk.jets(r, s, lo, hi)[1:-1][:n].reshape(-1, k).sum(1)
+        v = div(cn * fk.n_ind(r), j)                                                  # one cone per event
+        return np.where((cn > 0) & sel, v, np.nan)                                    # no cone in the bin: not drawn
+
+    for i, (lo, hi) in enumerate(CENT20):
+        ax.plot(xc, ratio(lo, hi), "o", color=COL20[i], markersize=11, label=f"{lo}-{hi}%")
+    ax.set_xlim(fk.complete[r], RAW_THR_MAX)
+    ax.set_ylim(0, 1)
+    ax.set_xlabel(RAW_PT, fontsize=24)
+    ax.set_ylabel(r"(Cones $\times\ N_{\mathrm{ind}}$) / jets", fontsize=24)
+    ax.tick_params(labelsize=22)
+    info(ax, ["Random-cone spectrum over the jets", *cone_lines(r)[1:], "Iterative UE subtraction", "with flow modulation",
+              EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
+              r"In-time jets, 1 GeV $p_{T}$ bins", "No cone in the bin: not drawn"], x=1.03, y=1.0, fs=21)
+    ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
+              labelspacing=0.25)
+    c.header(ax, r)
+    fig.subplots_adjust(left=0.08, right=0.68, bottom=0.12, top=0.94)
     c.save(fig, f"fakes/F0_cone_jet_ratio_{r}.png", adjust=False)
 
 
@@ -872,7 +880,7 @@ def summary(c):
 
 def main():
     parser = argparse.ArgumentParser(description="Random cones vs jets: rough fake jet fraction (tasks/jet-random-cone-fakes.md)")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-09-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-10-26/test.list"),
                         help="List of Jet-RCone ROOT files named <run>.root (default: %(default)s)")
     parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-08-26/test.list"),
                         help="List of the f4a hist files <run>.root, for hLuminosity and the event count (default: %(default)s)")
