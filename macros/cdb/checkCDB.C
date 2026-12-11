@@ -49,6 +49,9 @@ void checkCDB(unsigned int runnumber, const std::string& dbtag = "newcdbtag")
       {"sEPD Bad Tower Map", "SEPD_BadTowerMap"},
       {"sEPD Event Plane", "SEPD_EventPlaneCalib"},
       {"JES Calib Default", "JES_Calib_Default"},
+      {"ZDC Calib", "data_driven_zdc_calib"},
+      {"ZDC Satellite Corr", "ZDC_SatelliteCorr"},
+      {"ZDC SMD Tau", "ZDC_SMD_TAU"},
       };
 
   for (const auto& [description, name] : cdb)
