@@ -41,6 +41,13 @@
 //                                                            reco pT), the partner any reco jet passing the cuts
 //   h2PairDphi_<jet>_qdata_<r>_ptmin<p>_<matched|unmatched>_cent_<lo>_<hi>
 //                                                            |dphi| to every other jet above the threshold (|deta| > 0.6)
+//   p2uQopp_re_<jet>_qdata_<r>_leadpt<t>_<matched|unmatched>  hard core (fake-jet check, JetCore.h; data Q pairs only):
+//   h2JetPtCent_<jet>_qdata_<r>_leadpt<t>_<matched|unmatched> <Re(u Q_opp*)> and counts of the jets with the leading
+//                                                            tower at or above t (3, 4, 5, 6 GeV) vs (centrality, reco pT)
+//   p2uQopp_re_<jet>_qdata_<r>_leadpt<t>_cent_<lo>_<hi>       their matched jets vs (reco pT, truth pT), 20 % classes
+//   h2RecoTruthPt_<jet>_<r>_leadpt<t>_cent_<lo>_<hi>          their counts (every jet type)
+//   h2LeadPt_<jet>_<r>_<matched|unmatched>_<emcal|ihcal|ohcal>_cent_<lo>_<hi>
+//                                                            leading-tower pT vs reco pT per calo layer of the leading tower
 //   p2uQ<S|N>_re_truth_<q>_<r>_<etapos|etaneg>              truth jets (|eta| < eta_max of the radius) vs (centrality,
 //   h2JetPtCent_truth_<r>_<etapos|etaneg>                    truth pT): with qdata a closure (0), with qemb the non-flow
 //
@@ -51,6 +58,7 @@
 #include "JetEventSel.h"  // Calo-MBD cut (shared with Jet-V2, Jet-RCone)
 #include "JetMatch.h"     // one-to-one truth-reco matching (shared with Jet-JES)
 #include "JetPartner.h"   // partner tags of the dijet check (shared with Jet-V2)
+#include "JetCore.h"      // hard-core requirement of the fake-jet check (shared with Jet-V2)
 
 // ====================================================================
 // Standard C++ Includes
@@ -245,6 +253,8 @@ class JetV2Overlay
     std::vector<double> *e{nullptr};         // NOLINT(misc-non-private-member-variables-in-classes) reco only
     std::vector<double> *eta{nullptr};       // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> *phi{nullptr};       // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> *lead_pt{nullptr};   // NOLINT(misc-non-private-member-variables-in-classes) reco only: leading constituent tower pT
+    std::vector<int> *lead_calo{nullptr};    // NOLINT(misc-non-private-member-variables-in-classes) reco only: its calo layer
   };
 
   struct EventData
@@ -283,6 +293,11 @@ class JetV2Overlay
     std::array<std::array<std::array<TProfile2D *, N_MATCH>, JetPartner::n_pt_min>, JetPartner::N_WINDOWS> p2uQopp_re_tag{};
     std::array<std::array<std::array<TH2 *, N_MATCH>, JetPartner::n_pt_min>, JetPartner::N_WINDOWS> h2JetPtCent_tag{};
     std::array<std::array<std::array<TH2 *, m_n_cent20>, N_MATCH>, JetPartner::n_pt_min> h2PairDphi{};
+    // Hard core (pairs with the data Q only): [threshold][match] <Re(u Q_opp*)> and counts vs (centrality, reco pT) of the
+    // jets with the leading tower at or above the threshold; [threshold][20 % class] their matched jets vs (reco, truth pT)
+    std::array<std::array<TProfile2D *, N_MATCH>, JetCore::n_lead_pt_min> p2uQopp_re_core{};
+    std::array<std::array<TH2 *, N_MATCH>, JetCore::n_lead_pt_min> h2JetPtCent_core{};
+    std::array<std::array<TProfile2D *, m_n_cent20>, JetCore::n_lead_pt_min> p2uQopp_re_map_core{};
   };
 
   // Per jet type and radius
@@ -290,6 +305,10 @@ class JetV2Overlay
   {
     std::array<std::array<TH2 *, N_HEMIS>, N_MATCH> h2JetPtCent{};  // [match][hemi]
     std::array<TH2 *, m_n_cent20> h2RecoTruthPt{};                   // matched jets: reco calibrated pT vs truth pT
+    // the same for the matched jets passing each hard-core threshold: [threshold][20 % class]
+    std::array<std::array<TH2 *, m_n_cent20>, JetCore::n_lead_pt_min> h2RecoTruthPt_core{};
+    // leading-tower pT vs reco pT: [match][20 % class][calo layer of the leading tower]
+    std::array<std::array<std::array<TH2 *, JetCore::n_calo>, m_n_cent20>, N_MATCH> h2LeadPt{};
   };
 
   // Truth jets per radius
@@ -441,6 +460,8 @@ void JetV2Overlay::setup_chain()
       enable(std::format("e_{}", tag), &jd.e);
       enable(std::format("eta_{}", tag), &jd.eta);
       enable(std::format("phi_{}", tag), &jd.phi);
+      enable(std::format("lead_pt_{}", tag), &jd.lead_pt);
+      enable(std::format("lead_calo_{}", tag), &jd.lead_calo);
     }
     JetData &truth = ed.truth[ir];
     enable(std::format("pt_truth_{}", r), &truth.pt);
@@ -585,6 +606,32 @@ void JetV2Overlay::init_hists()
           }
         }
       }
+
+      // hard core, data Q only
+      for (size_t ik = 0; ik < JetCore::n_lead_pt_min; ++ik)
+      {
+        const std::string ktag = std::format("leadpt{}", edge_tag(JetCore::lead_pt_min[ik]));
+        const std::string klabel = std::format("leading tower p_{{T}} #geq {} GeV", edge_tag(JetCore::lead_pt_min[ik]));
+        for (size_t im = 0; im < N_MATCH; ++im)
+        {
+          const std::string name = std::format("{}_{}_{}_{}", jq, r, ktag, m_match_tag[im]);
+          const std::string label = std::format("{}, {}, {}", jq_label, m_match_tag[im], klabel);
+          h.p2uQopp_re_core[ik][im] = cent_profile(std::format("p2uQopp_re_{}", name), label, pt_axis, m_bins_pt, m_pt_low, m_pt_high,
+                                                   "#LTRe(u Q_{2}^{opp*})#GT");
+          h.h2JetPtCent_core[ik][im] = book<TH2D>(std::format("h2JetPtCent_{}", name), std::format("{}; {}; {}; Jets", label, cent_axis, pt_axis).c_str(),
+                                                  m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+        }
+        for (size_t icc = 0; icc < m_n_cent20; ++icc)
+        {
+          const std::string ctag = std::format("cent_{}_{}", edge_tag(m_cent20_edges[icc]), edge_tag(m_cent20_edges[icc + 1]));
+          const std::string clabel = std::format("{}-{}%", edge_tag(m_cent20_edges[icc]), edge_tag(m_cent20_edges[icc + 1]));
+          h.p2uQopp_re_map_core[ik][icc] = book<TProfile2D>(std::format("p2uQopp_re_{}_{}_{}_{}", jq, r, ktag, ctag),
+                                                            std::format("{}, matched, {}, {}, opposite-side arm; {}; {}; #LTRe(u Q_{{2}}^{{opp*}})#GT", jq_label,
+                                                                        klabel, clabel, pt_axis, truth_axis)
+                                                                .c_str(),
+                                                            m_bins_pt, m_pt_low, m_pt_high, m_bins_pt_truth, m_pt_truth_low, m_pt_truth_high);
+        }
+      }
     }
 
     for (size_t it = 0; it < N_JET_TYPES; ++it)
@@ -609,6 +656,26 @@ void JetV2Overlay::init_hists()
         h.h2RecoTruthPt[icc] = book<TH2D>(std::format("h2RecoTruthPt_{}_{}", jt, ctag),
                                           std::format("{} jets, {}, matched, {}; {}; {}; Jets", m_jet_tag[it], reco_cut, clabel, pt_axis, truth_axis).c_str(),
                                           m_bins_pt, m_pt_low, m_pt_high, m_bins_pt_truth, m_pt_truth_low, m_pt_truth_high);
+        for (size_t ik = 0; ik < JetCore::n_lead_pt_min; ++ik)
+        {
+          const std::string ktag = std::format("leadpt{}", edge_tag(JetCore::lead_pt_min[ik]));
+          h.h2RecoTruthPt_core[ik][icc] = book<TH2D>(std::format("h2RecoTruthPt_{}_{}_{}", jt, ktag, ctag),
+                                                     std::format("{} jets, {}, matched, leading tower p_{{T}} #geq {} GeV, {}; {}; {}; Jets", m_jet_tag[it], reco_cut,
+                                                                 edge_tag(JetCore::lead_pt_min[ik]), clabel, pt_axis, truth_axis)
+                                                         .c_str(),
+                                                     m_bins_pt, m_pt_low, m_pt_high, m_bins_pt_truth, m_pt_truth_low, m_pt_truth_high);
+        }
+        for (size_t im = 0; im < N_MATCH; ++im)
+        {
+          for (size_t ik = 0; ik < JetCore::n_calo; ++ik)
+          {
+            h.h2LeadPt[im][icc][ik] = book<TH2D>(std::format("h2LeadPt_{}_{}_{}_{}", jt, m_match_tag[im], JetCore::calo_tag[ik], ctag),
+                                                 std::format("{} jets, {}, {}, {}, leading tower in the {}; {}; Leading Tower p_{{T}} [GeV]; Jets", m_jet_tag[it],
+                                                             reco_cut, m_match_tag[im], clabel, JetCore::calo_label[ik], pt_axis)
+                                                     .c_str(),
+                                                 m_bins_pt, m_pt_low, m_pt_high, JetCore::bins_lead_pt, 0, JetCore::lead_pt_max);
+          }
+        }
       }
     }
 
@@ -703,7 +770,8 @@ void JetV2Overlay::match_jets(size_t it, size_t ir)
   const JetData &truth = m_event_data.truth[ir];
   const JetData &reco = m_event_data.jets[it][ir];
   const size_t n_reco = reco.pt_calib->size();
-  if (reco.e->size() != n_reco || reco.eta->size() != n_reco || reco.phi->size() != n_reco)
+  if (reco.e->size() != n_reco || reco.eta->size() != n_reco || reco.phi->size() != n_reco || reco.lead_pt->size() != n_reco ||
+      reco.lead_calo->size() != n_reco)
   {
     throw std::runtime_error(std::format("Jet vectors of {}_{} differ in size (event {})", m_jet_tag[it], m_radius_tag[ir], m_event_data.event));
   }
@@ -755,9 +823,15 @@ void JetV2Overlay::fill_jets(size_t ic, size_t ir)
       h.p2uQ_re[im][ih][ia]->Fill(cent, pt, ux * q[ia].x + uy * q[ia].y);
       h.p2uQ_im[im][ih][ia]->Fill(cent, pt, uy * q[ia].x - ux * q[ia].y);
     }
+    const double lead = (*jd.lead_pt)[j];
     if (first)
     {
       jh.h2JetPtCent[im][ih]->Fill(cent, pt);
+      const size_t calo = JetCore::calo((*jd.lead_calo)[j]);
+      if (icc >= 0 && calo < JetCore::n_calo && std::isfinite(lead))
+      {
+        jh.h2LeadPt[im][static_cast<size_t>(icc)][calo]->Fill(pt, lead);
+      }
     }
 
     if (im == MATCHED && icc >= 0)
@@ -768,6 +842,17 @@ void JetV2Overlay::fill_jets(size_t ic, size_t ir)
       if (first)
       {
         jh.h2RecoTruthPt[static_cast<size_t>(icc)]->Fill(pt, pt_truth);
+        for (size_t ik = 0; ik < JetCore::n_lead_pt_min && JetCore::passes(lead, ik); ++ik)
+        {
+          jh.h2RecoTruthPt_core[ik][static_cast<size_t>(icc)]->Fill(pt, pt_truth);
+        }
+      }
+      if (cb.q == QDATA)
+      {
+        for (size_t ik = 0; ik < JetCore::n_lead_pt_min && JetCore::passes(lead, ik); ++ik)
+        {
+          h.p2uQopp_re_map_core[ik][static_cast<size_t>(icc)]->Fill(pt, pt_truth, ux * qo.x + uy * qo.y);
+        }
       }
     }
 
@@ -802,6 +887,12 @@ void JetV2Overlay::fill_jets(size_t ic, size_t ir)
             h.h2JetPtCent_tag[ig][ip][im]->Fill(cent, pt);
           }
         }
+      }
+      // hard core (JetCore.h)
+      for (size_t ik = 0; ik < JetCore::n_lead_pt_min && JetCore::passes(lead, ik); ++ik)
+      {
+        h.p2uQopp_re_core[ik][im]->Fill(cent, pt, re);
+        h.h2JetPtCent_core[ik][im]->Fill(cent, pt);
       }
     }
   }
