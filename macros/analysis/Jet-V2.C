@@ -32,12 +32,19 @@
 // (opposite-side arm only) and counts; the in-time copies (_tw) need the jet and the partner in time. QA: |dphi| to
 // every other jet above each threshold with |deta| > 0.6 vs the jet's pT, per 20 % class (h2PairDphi_*).
 //
+// Hard-core requirement (fake-jet check, tasks/jet-v2-bias.md Step 3; definitions in JetCore.h), selected events: the jets
+// whose leading constituent tower (lead_pt_<jet>_<r>, after the UE subtraction, one calo layer) is at or above each
+// threshold (3, 4, 5, 6 GeV) fill <Re(u Q_opp*)> (opposite-side arm only) and counts (p2uQopp_re_*_leadpt<t>,
+// h2JetPtCent_*_leadpt<t>); the in-time copies (_tw) need the jet in time. QA: leading-tower pT vs jet pT per 20 % class
+// and calo layer of the leading tower (h2LeadPt_*).
+//
 // One output file per input (a job chunk of one run): all hists merge with hadd.
 
 // -- utils
 #include "myUtils.C"
 #include "JetEventSel.h"  // Calo-MBD cut, CSV, jet timing (shared with Jet-RCone)
 #include "JetPartner.h"   // partner tags of the dijet check (shared with Jet-V2Overlay)
+#include "JetCore.h"      // hard-core requirement of the fake-jet check (shared with Jet-V2Overlay)
 
 // ====================================================================
 // Standard C++ Includes
@@ -160,6 +167,8 @@ class JetV2
   // Partner tags (JetPartner.h)
   static constexpr size_t N_TAGS = JetPartner::N_WINDOWS;
   static constexpr size_t m_n_partner = JetPartner::n_pt_min;
+  // Hard-core thresholds (JetCore.h)
+  static constexpr size_t m_n_core = JetCore::n_lead_pt_min;
 
   // ep_status of GlobalQA
   static constexpr int m_ep_calibrated = 0;
@@ -221,6 +230,8 @@ class JetV2
     std::vector<double> *phi{nullptr};       // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> *t{nullptr};         // NOLINT(misc-non-private-member-variables-in-classes) jet time (timing only)
     std::vector<double> *ohcal_frac{nullptr};  // NOLINT(misc-non-private-member-variables-in-classes) (timing only)
+    std::vector<double> *lead_pt{nullptr};     // NOLINT(misc-non-private-member-variables-in-classes) leading constituent tower pT
+    std::vector<int> *lead_calo{nullptr};      // NOLINT(misc-non-private-member-variables-in-classes) its calo layer
   };
 
   struct EventData
@@ -294,6 +305,15 @@ class JetV2
     // Pair QA (selected events): |dphi| to every other jet above the threshold vs the jet's pT, [threshold][20 % class]
     std::array<std::array<TH2 *, m_n_qa_cent>, m_n_partner> h2PairDphi{};
     std::array<std::array<TH2 *, m_n_qa_cent>, m_n_partner> h2PairDphi_tw{};
+    // Hard core (selected events): [threshold][hemisphere] <Re(u Q_opp*)> and counts of the jets with the leading tower at
+    // or above the threshold; _tw: in-time jets
+    std::array<std::array<TProfile2D *, N_HEMIS>, m_n_core> p2uQopp_re_core{};
+    std::array<std::array<TH2 *, N_HEMIS>, m_n_core> h2JetPtCent_core{};
+    std::array<std::array<TProfile2D *, N_HEMIS>, m_n_core> p2uQopp_re_core_tw{};
+    std::array<std::array<TH2 *, N_HEMIS>, m_n_core> h2JetPtCent_core_tw{};
+    // Leading-tower QA (selected events): leading-tower pT vs jet pT, [20 % class][calo layer of the leading tower]
+    std::array<std::array<TH2 *, JetCore::n_calo>, m_n_qa_cent> h2LeadPt{};
+    std::array<std::array<TH2 *, JetCore::n_calo>, m_n_qa_cent> h2LeadPt_tw{};
   };
 
   // Per-event cache of the jets of one type and radius (fill_jets): passes the cuts, in time
@@ -379,6 +399,7 @@ class JetV2
   void fill_calo_v2_qa();
   void fill_jets(size_t it, size_t ir, EvClass cls);
   void fill_partner_tags(size_t it, size_t ir, size_t j, size_t ih, double ux, double uy, int iqc);
+  void fill_core(size_t it, size_t ir, size_t j, size_t ih, double ux, double uy, int iqc, bool in_time);
   bool pass_jet(const JetData &jd, size_t j, size_t ir) const;
   double time_corr(size_t ir, const JetData &jd, size_t j) const;
   void process_events();
@@ -503,6 +524,8 @@ void JetV2::setup_chain()
       enable(std::format("e_{}", tag), &jd.e);
       enable(std::format("eta_{}", tag), &jd.eta);
       enable(std::format("phi_{}", tag), &jd.phi);
+      enable(std::format("lead_pt_{}", tag), &jd.lead_pt);
+      enable(std::format("lead_calo_{}", tag), &jd.lead_calo);
       if (m_has_timing)
       {
         enable(std::format("t_{}", tag), &jd.t);
@@ -759,6 +782,44 @@ void JetV2::init_hists()
           }
         }
       }
+
+      // hard core and the leading-tower QA
+      for (size_t ik = 0; ik < m_n_core; ++ik)
+      {
+        const std::string ktag = std::format("leadpt{}", edge_tag(JetCore::lead_pt_min[ik]));
+        for (size_t ih = 0; ih < N_HEMIS; ++ih)
+        {
+          const char *hm = m_hemi_tag[ih];
+          const std::string label = std::format("{}, {}, leading tower p_{{T}} #geq {} GeV", jet_label, ih == ETAPOS ? "#eta > 0" : "#eta #leq 0",
+                                                edge_tag(JetCore::lead_pt_min[ik]));
+          const std::string re_label = std::format("#LTRe(u Q_{{2}}^{{{}*}})#GT", m_arm_tag[m_opp_arm[ih]]);
+          const std::string name = std::format("{}_{}_{}", jt, hm, ktag);
+          h.p2uQopp_re_core[ik][ih] = jet_profile(std::format("p2uQopp_re_{}", name), label, re_label);
+          h.h2JetPtCent_core[ik][ih] = jet_count(std::format("h2JetPtCent_{}", name), label);
+          if (m_has_timing)
+          {
+            h.p2uQopp_re_core_tw[ik][ih] = jet_profile(std::format("p2uQopp_re_{}_tw", name), label + ", in time", re_label);
+            h.h2JetPtCent_core_tw[ik][ih] = jet_count(std::format("h2JetPtCent_{}_tw", name), label + ", in time");
+          }
+        }
+      }
+      for (size_t ic = 0; ic < m_n_qa_cent; ++ic)
+      {
+        const std::string ctag = std::format("cent_{}_{}", edge_tag(m_qa_cent_edges[ic]), edge_tag(m_qa_cent_edges[ic + 1]));
+        const std::string clabel = std::format("{}-{}%", edge_tag(m_qa_cent_edges[ic]), edge_tag(m_qa_cent_edges[ic + 1]));
+        for (size_t ik = 0; ik < JetCore::n_calo; ++ik)
+        {
+          const std::string title = std::format("{}, {}, leading tower in the {}", jet_label, clabel, JetCore::calo_label[ik]);
+          const std::string name = std::format("h2LeadPt_{}_{}_{}", jt, JetCore::calo_tag[ik], ctag);
+          h.h2LeadPt[ic][ik] = book<TH2D>(name, std::format("{}; {}; Leading Tower p_{{T}} [GeV]; Jets", title, pt_axis).c_str(), m_bins_pt, m_pt_low,
+                                          m_pt_high, JetCore::bins_lead_pt, 0, JetCore::lead_pt_max);
+          if (m_has_timing)
+          {
+            h.h2LeadPt_tw[ic][ik] = book<TH2D>(name + "_tw", std::format("{}, in time; {}; Leading Tower p_{{T}} [GeV]; Jets", title, pt_axis).c_str(),
+                                               m_bins_pt, m_pt_low, m_pt_high, JetCore::bins_lead_pt, 0, JetCore::lead_pt_max);
+          }
+        }
+      }
     }
   }
 
@@ -886,8 +947,8 @@ void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
   const int iqc = qa_cent_class(cent);
 
   const size_t n_jets = jd.pt_calib->size();
-  if (jd.e->size() != n_jets || jd.eta->size() != n_jets || jd.phi->size() != n_jets ||
-      (m_has_timing && (jd.t->size() != n_jets || jd.ohcal_frac->size() != n_jets)))
+  if (jd.e->size() != n_jets || jd.eta->size() != n_jets || jd.phi->size() != n_jets || jd.lead_pt->size() != n_jets ||
+      jd.lead_calo->size() != n_jets || (m_has_timing && (jd.t->size() != n_jets || jd.ohcal_frac->size() != n_jets)))
   {
     throw std::runtime_error(std::format("Jet vectors of {}_{} differ in size (run {} event {})", m_jet_tag[it], m_radius_tag[ir],
                                          m_event_data.run, m_event_data.event));
@@ -999,6 +1060,7 @@ void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
     }
 
     fill_partner_tags(it, ir, j, ih, ux, uy, iqc);
+    fill_core(it, ir, j, ih, ux, uy, iqc, in_time);
 
     // QA distributions with the opposite-hemisphere arm
     const int ip = dist_pt_class(pt);
@@ -1073,6 +1135,42 @@ void JetV2::fill_partner_tags(size_t it, size_t ir, size_t j, size_t ih, double 
         h.p2uQopp_re_tag_tw[ig][ip][ih]->Fill(cent, pt, re);
         h.h2JetPtCent_tag_tw[ig][ip][ih]->Fill(cent, pt);
       }
+    }
+  }
+}
+
+// Hard core of jet j (selected events; JetCore.h): the jet fills the hists of every threshold its leading tower passes
+// (and their in-time copies if in time), and the leading-tower QA
+void JetV2::fill_core(size_t it, size_t ir, size_t j, size_t ih, double ux, double uy, int iqc, bool in_time)
+{
+  const JetData &jd = m_event_data.jets[it][ir];
+  JetHists &h = m_jet_hists[it][ir];
+  const double cent = m_event_data.centrality;
+  const double pt = (*jd.pt_calib)[j];
+  const double lead = (*jd.lead_pt)[j];
+  const QVec &q = m_q[m_opp_arm[ih]];
+  const double re = ux * q.x + uy * q.y;
+  for (size_t ik = 0; ik < m_n_core; ++ik)
+  {
+    if (!JetCore::passes(lead, ik))
+    {
+      break;  // increasing thresholds
+    }
+    h.p2uQopp_re_core[ik][ih]->Fill(cent, pt, re);
+    h.h2JetPtCent_core[ik][ih]->Fill(cent, pt);
+    if (in_time)
+    {
+      h.p2uQopp_re_core_tw[ik][ih]->Fill(cent, pt, re);
+      h.h2JetPtCent_core_tw[ik][ih]->Fill(cent, pt);
+    }
+  }
+  const size_t calo = JetCore::calo((*jd.lead_calo)[j]);
+  if (iqc >= 0 && calo < JetCore::n_calo && std::isfinite(lead))
+  {
+    h.h2LeadPt[static_cast<size_t>(iqc)][calo]->Fill(pt, lead);
+    if (in_time)
+    {
+      h.h2LeadPt_tw[static_cast<size_t>(iqc)][calo]->Fill(pt, lead);
     }
   }
 }
