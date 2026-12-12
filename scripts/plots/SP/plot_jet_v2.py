@@ -614,8 +614,8 @@ def points(ax, classes, val, err, off=0.0, xerr=False, **kw):
     ok = np.isfinite(val)
     kw.setdefault("fmt", "o")
     kw.setdefault("markersize", 7)
-    ax.errorbar(x[ok] + off, val[ok], yerr=None if err is None else err[ok], xerr=w[ok] if xerr else None,
-                capsize=0, elinewidth=1.6, **kw)
+    return ax.errorbar(x[ok] + off, val[ok], yerr=None if err is None else err[ok], xerr=w[ok] if xerr else None,
+                       capsize=0, elinewidth=1.6, **kw)
 
 
 def ratio_fig(figsize=(11, 10), hr=(3, 1.3)):
@@ -1052,54 +1052,112 @@ def plot_v1_eta(c, r):
     c.save(fig, f"v2/V1_eta_{r}_{c.wtag}.png")
 
 
-def plot_v2_windows(c, r):
+def side_lines(c, rs, legend=False):
+    """The header and the selection as short lines, for a text column right of the axes (V2, V3). rs: the radii shown;
+    legend: the radii are in a legend above the text (overlay), so no R line."""
+    runs = c.runs
+    lines = [f"{len(runs)} runs ({min(runs)}–{max(runs)})"]
+    if c.lumi is not None:
+        lines.append(rf"$\mathcal{{L}} = {c.lumi / 1e3:.2f}\ \mathrm{{nb}}^{{-1}}$")    # lumi is in ub^-1
+    lines += ["", rf"$\bf{{{title_bold(JET_LABEL[MAIN])}\ jets}}$"]
+    if not legend:
+        lines += [", ".join(rf"$R = {RADII[r]['r']:g}$" for r in rs)]
+    lines += ["", r"$|z| < 10$ cm & MB", "Good Calo-Cent", r"Calibrated sEPD $Q$", "No flow failure", V2_CUT["label"] or "", ""]
+    if len(rs) == 1:
+        lines += [rf"$|\eta| < {RADII[rs[0]]['eta_max']:g}$, $E > 0$"]
+    else:
+        lines += [rf"$|\eta| < {RADII[r]['eta_max']:g}$ ($R = {RADII[r]['r']:g}$)" for r in rs] + [r"$E > 0$"]
+    if c.sel == "tw":
+        lines += [r"In time: $t - t_{0} - f(x)$"]
+        for r in rs:
+            w = c.windows.get(r)
+            win = rf"$\in [{w[0]:.2f}, {w[1]:.2f}]$ ns" if w else "in the dijet window"
+            lines += [win + (rf" ($R = {RADII[r]['r']:g}$)" if len(rs) > 1 else "")]
+    lines += ["", r"SP: $\eta_{\mathrm{jet}} > 0$ with $Q_{S}$,", r"$\eta_{\mathrm{jet}} < 0$ with $Q_{N}$", "",
+              "Jackknife errors", f"({c.G} run groups)"]
+    return lines
+
+
+V2_YLIM = (-0.2, 0.5)                                      # V2 / V3: the last windows' large errors are clipped
+# one radius: the jet colour; the overlay: R = 0.2 filled red circles, R = 0.3 filled blue squares
+R_STYLE = {"r02": {"color": "#e41a1c", "fmt": "o", "mfc": None}, "r03": {"color": "#377eb8", "fmt": "s", "mfc": None}}
+
+
+def side_column(fig, c, rs, handles, fontsize, x=0.765, top=0.93):
+    """The text column right of the axes; for an overlay, a legend of the radii first and the text under it."""
+    if len(rs) > 1:
+        leg = fig.legend(handles, [rf"$R = {RADII[r]['r']:g}$" for r in rs], loc="upper left", bbox_to_anchor=(x - 0.008, top),
+                         fontsize=fontsize, frameon=False, handletextpad=0.3, borderaxespad=0)
+        fig.canvas.draw()
+        top = leg.get_window_extent().transformed(fig.transFigure.inverted()).y0 - 0.01
+    fig.text(x, top, "\n".join(side_lines(c, rs, legend=len(rs) > 1)), fontsize=fontsize, va="top", ha="left",
+             linespacing=1.35)
+
+
+def v2_tag(rs):
+    return "_".join(rs)
+
+
+def plot_v2_windows(c, rs):
+    """V1 for every pT window; rs: one radius, or both overlaid."""
     sp = c.sp
     hep.style.use("ATLAS")
-    fig, axs = plt.subplots(2, 4, figsize=(26, 13), sharex=True, sharey=True, gridspec_kw={"hspace": 0.06, "wspace": 0.05})
+    fig, axs = plt.subplots(2, 4, figsize=(26, 14), sharex=True, sharey=True, gridspec_kw={"hspace": 0.2, "wspace": 0.05})
+    handles = []
     for ax, (lo, hi) in zip(axs.flat, PT_WINDOWS):
-        draw_jets(ax, sp, r, pt_mask(lo, hi), CENT10, sel=c.sel)
+        for i, r in enumerate(rs):
+            v, e = jk(sp.v2(MAIN, r, pt_mask(lo, hi), CENT10, sel=c.sel)["avg"])
+            st = R_STYLE[r] if len(rs) > 1 else {"color": JET_COLOR[MAIN], "fmt": "o", "mfc": None}
+            off = (i - (len(rs) - 1) / 2) * 1.6
+            h = points(ax, CENT10, v, e, off=off, xerr=i == 0, markersize=9 if len(rs) > 1 else 7, **st)
+            if ax is axs.flat[0]:
+                handles.append(h)
         ax.axhline(0, color="gray", linestyle=":")
-        ax.text(0.05, 0.94, win_label(lo, hi), transform=ax.transAxes, fontsize=18, va="top")
+        ax.set_title(win_label(lo, hi), fontsize=26, pad=10)                 # above the axes: never on the points
     for ax in axs[-1]:
-        ax.set_xlabel("Centrality [%]")
+        ax.set_xlabel("Centrality [%]", fontsize=26)
         ax.set_xlim(0, N_CENT)
     for ax in axs[:, 0]:
-        ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
-    tight_ylim(axs, top=0.35)
-    axs[0, -1].legend(loc="upper right", fontsize=14, frameon=False)
-    axs[0, 0].text(0.05, 0.86, "\n".join(l for l in [*EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", c.tline(r), SP_LINE, c.jk_line] if l),
-                   transform=axs[0, 0].transAxes, fontsize=11, va="top")
-    c.header(axs[0, -1], r)
-    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.07, top=0.95)
-    save_fig(fig, c.out / f"v2/V2_{r}_ptwindows.png", c.save_pdf)
+        ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$", fontsize=28)
+    for ax in axs.flat:
+        ax.tick_params(labelsize=20)
+        ax.set_xticks([10, 20, 30, 40, 50])                                # no 0 / 60 labels running into the next panel
+    axs[0, 0].set_ylim(*V2_YLIM)
+    fig.subplots_adjust(left=0.065, right=0.75, bottom=0.08, top=0.92)
+    side_column(fig, c, rs, handles, 29 if len(rs) == 1 else 25)       # the header in the column too
+    save_fig(fig, c.out / f"v2/V2_{v2_tag(rs)}_ptwindows.png", c.save_pdf)
     plt.close(fig)
 
 
-def plot_v3(c, r):
+def plot_v3(c, rs):
+    """v2 vs pT window per 20% class; rs: one radius, or both overlaid."""
     sp = c.sp
     hep.style.use("ATLAS")
-    fig, axs = plt.subplots(1, 3, figsize=(22, 8), sharey=True, gridspec_kw={"wspace": 0.05})
+    fig, axs = plt.subplots(1, 3, figsize=(26, 12 if len(rs) == 1 else 13.5), sharey=True, gridspec_kw={"wspace": 0.05})
     x, xw = win_x()
+    handles = []
     for ax, cl in zip(axs, CENT20):
-        v, e = np.full(len(PT_WINDOWS), np.nan), np.full(len(PT_WINDOWS), np.nan)
-        for k, (lo, hi) in enumerate(PT_WINDOWS):
-            vv, ee = jk(sp.v2(MAIN, r, pt_mask(lo, hi), (cl,), sel=c.sel)["avg"][:, 0])
-            v[k], e[k] = vv, ee
-        ok = np.isfinite(v)
-        ax.errorbar(x[ok], v[ok], yerr=e[ok], xerr=xw[ok], fmt="o", color=JET_COLOR[MAIN], label=JET_LABEL[MAIN],
-                    markersize=7, elinewidth=1.6)
+        for i, r in enumerate(rs):
+            v, e = np.full(len(PT_WINDOWS), np.nan), np.full(len(PT_WINDOWS), np.nan)
+            for k, (lo, hi) in enumerate(PT_WINDOWS):
+                v[k], e[k] = jk(sp.v2(MAIN, r, pt_mask(lo, hi), (cl,), sel=c.sel)["avg"][:, 0])
+            ok = np.isfinite(v)
+            st = R_STYLE[r] if len(rs) > 1 else {"color": JET_COLOR[MAIN], "fmt": "o", "mfc": None}
+            off = (i - (len(rs) - 1) / 2) * 0.8
+            h = ax.errorbar(x[ok] + off, v[ok], yerr=e[ok], xerr=xw[ok] if i == 0 else None, markersize=9, elinewidth=2, **st)
+            if ax is axs[0]:
+                handles.append(h)
         ax.axhline(0, color="gray", linestyle=":")
         ax.set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
-        ax.set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
-        ax.text(0.05, 0.94, f"{cl[0]}-{cl[1]}%", transform=ax.transAxes, fontsize=20, va="top", weight="bold")
-    axs[0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
-    tight_ylim(axs, top=0.35)
-    axs[2].legend(loc="upper right", fontsize=14, frameon=False)
-    axs[1].text(0.95, 0.96, "\n".join(l for l in [*EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", c.tline(r), SP_LINE, c.jk_line] if l),
-                transform=axs[1].transAxes, fontsize=12, va="top", ha="right")
-    c.header(axs[2], r)
-    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.93)
-    save_fig(fig, c.out / f"v2/V3_{r}_ptbins.png", c.save_pdf)
+        ax.set_xticks([20, 30, 40, 50])                                    # no 10 / 60 labels running into the next panel
+        ax.set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]", fontsize=26)
+        ax.tick_params(labelsize=20)
+        ax.set_title(f"{cl[0]}-{cl[1]}%", fontsize=28, weight="bold", pad=10)
+    axs[0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$", fontsize=28)
+    axs[0].set_ylim(*V2_YLIM)
+    fig.subplots_adjust(left=0.065, right=0.75, bottom=0.09, top=0.92)
+    side_column(fig, c, rs, handles, 26 if len(rs) == 1 else 24)
+    save_fig(fig, c.out / f"v2/V3_{v2_tag(rs)}_ptbins.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -2925,8 +2983,8 @@ def main():
     for r in RADII:
         plot_v1(c, r)
         plot_v1_eta(c, r)
-        plot_v2_windows(c, r)
-        plot_v3(c, r)
+        plot_v2_windows(c, (r,))
+        plot_v3(c, (r,))
         plot_v4(c, r)
         plot_n1(c, r)
         plot_c1(c, r)
@@ -2941,6 +2999,8 @@ def main():
         plot_d1_uq_main(c, r)
         plot_v0_terms(c, r)
         walk = plot_walkthrough(c, r)
+    plot_v2_windows(c, tuple(RADII))                               # R = 0.2 and 0.3 overlaid
+    plot_v3(c, tuple(RADII))
     plot_s2(c, walk)                                               # the reference flow: the same for both radii
     plot_s2d(c, walk)
     plot_d1(c)
