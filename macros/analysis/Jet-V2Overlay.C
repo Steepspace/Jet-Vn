@@ -34,6 +34,13 @@
 //   p2uQopp_re_<jet>_<q>_<r>_cent_<lo>_<hi>                  matched jets, 20 % classes: <Re(u Q_opp*)> vs (reco
 //                                                            calibrated pT, truth pT), to reweight the truth spectrum
 //   h2RecoTruthPt_<jet>_<r>_cent_<lo>_<hi>                   their counts
+//   p2uQopp_re_<jet>_qdata_<r>_<b2b|near|perp>_ptmin<p>_<matched|unmatched>
+//                                                            partner tags (dijet check, JetPartner.h; data Q pairs only):
+//   h2JetPtCent_<jet>_qdata_<r>_<b2b|near|perp>_ptmin<p>_<matched|unmatched>
+//                                                            <Re(u Q_opp*)> and counts of the tagged jets vs (centrality,
+//                                                            reco pT), the partner any reco jet passing the cuts
+//   h2PairDphi_<jet>_qdata_<r>_ptmin<p>_<matched|unmatched>_cent_<lo>_<hi>
+//                                                            |dphi| to every other jet above the threshold (|deta| > 0.6)
 //   p2uQ<S|N>_re_truth_<q>_<r>_<etapos|etaneg>              truth jets (|eta| < eta_max of the radius) vs (centrality,
 //   h2JetPtCent_truth_<r>_<etapos|etaneg>                    truth pT): with qdata a closure (0), with qemb the non-flow
 //
@@ -43,6 +50,7 @@
 #include "myUtils.C"
 #include "JetEventSel.h"  // Calo-MBD cut (shared with Jet-V2, Jet-RCone)
 #include "JetMatch.h"     // one-to-one truth-reco matching (shared with Jet-JES)
+#include "JetPartner.h"   // partner tags of the dijet check (shared with Jet-V2)
 
 // ====================================================================
 // Standard C++ Includes
@@ -57,6 +65,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -269,6 +278,11 @@ class JetV2Overlay
     std::array<std::array<std::array<TProfile2D *, N_ARMS>, N_HEMIS>, N_MATCH> p2uQ_im{};
     // [20 % class], matched jets: <Re(u Q_opp*)> vs (reco calibrated pT, truth pT)
     std::array<TProfile2D *, m_n_cent20> p2uQopp_re_map{};
+    // Partner tags (pairs with the data Q only): [window][threshold][match] <Re(u Q_opp*)> and counts vs (centrality,
+    // reco pT); pair QA [threshold][match][20 % class]: |dphi| vs reco pT
+    std::array<std::array<std::array<TProfile2D *, N_MATCH>, JetPartner::n_pt_min>, JetPartner::N_WINDOWS> p2uQopp_re_tag{};
+    std::array<std::array<std::array<TH2 *, N_MATCH>, JetPartner::n_pt_min>, JetPartner::N_WINDOWS> h2JetPtCent_tag{};
+    std::array<std::array<std::array<TH2 *, m_n_cent20>, N_MATCH>, JetPartner::n_pt_min> h2PairDphi{};
   };
 
   // Per jet type and radius
@@ -538,6 +552,39 @@ void JetV2Overlay::init_hists()
                                                      .c_str(),
                                                  m_bins_pt, m_pt_low, m_pt_high, m_bins_pt_truth, m_pt_truth_low, m_pt_truth_high);
       }
+
+      // partner tags and the pair QA, data Q only
+      if (cb.q != QDATA)
+      {
+        continue;
+      }
+      for (size_t ip = 0; ip < JetPartner::n_pt_min; ++ip)
+      {
+        const std::string ptag = std::format("ptmin{}", edge_tag(JetPartner::pt_min[ip]));
+        for (size_t im = 0; im < N_MATCH; ++im)
+        {
+          for (size_t ig = 0; ig < JetPartner::N_WINDOWS; ++ig)
+          {
+            const std::string name = std::format("{}_{}_{}_{}_{}", jq, r, JetPartner::window_tag[ig], ptag, m_match_tag[im]);
+            const std::string label = std::format("{}, {}, {} partner p_{{T}} #geq {} GeV, |#Delta#eta| > {:g}", jq_label, m_match_tag[im],
+                                                  JetPartner::window_label[ig], edge_tag(JetPartner::pt_min[ip]), JetPartner::deta_min);
+            h.p2uQopp_re_tag[ig][ip][im] = cent_profile(std::format("p2uQopp_re_{}", name), label, pt_axis, m_bins_pt, m_pt_low, m_pt_high,
+                                                        "#LTRe(u Q_{2}^{opp*})#GT");
+            h.h2JetPtCent_tag[ig][ip][im] = book<TH2D>(std::format("h2JetPtCent_{}", name), std::format("{}; {}; {}; Jets", label, cent_axis, pt_axis).c_str(),
+                                                       m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+          }
+          for (size_t icc = 0; icc < m_n_cent20; ++icc)
+          {
+            const std::string ctag = std::format("cent_{}_{}", edge_tag(m_cent20_edges[icc]), edge_tag(m_cent20_edges[icc + 1]));
+            h.h2PairDphi[ip][im][icc] = book<TH2D>(std::format("h2PairDphi_{}_{}_{}_{}_{}", jq, r, ptag, m_match_tag[im], ctag),
+                                                   std::format("{}, {}, {}-{}%, pairs with an other jet of p_{{T}} #geq {} GeV, |#Delta#eta| > {:g}; {}; |#Delta#phi|; Pairs",
+                                                               jq_label, m_match_tag[im], edge_tag(m_cent20_edges[icc]), edge_tag(m_cent20_edges[icc + 1]),
+                                                               edge_tag(JetPartner::pt_min[ip]), JetPartner::deta_min, pt_axis)
+                                                       .c_str(),
+                                                   m_bins_pt, m_pt_low, m_pt_high, JetPartner::bins_pair_dphi, 0, std::numbers::pi);
+          }
+        }
+      }
     }
 
     for (size_t it = 0; it < N_JET_TYPES; ++it)
@@ -721,6 +768,40 @@ void JetV2Overlay::fill_jets(size_t ic, size_t ir)
       if (first)
       {
         jh.h2RecoTruthPt[static_cast<size_t>(icc)]->Fill(pt, pt_truth);
+      }
+    }
+
+    // partner tags (data Q only, JetPartner.h): the partner is any other reco jet passing the cuts
+    if (cb.q == QDATA)
+    {
+      const auto best = JetPartner::best_partner(
+          j, *jd.pt_calib, *jd.eta, *jd.phi, [&](size_t k) { return pass_jet(jd, k, ir); },
+          [&](size_t k, double adphi)
+          {
+            if (icc < 0)
+            {
+              return;
+            }
+            for (size_t ip = 0; ip < JetPartner::n_pt_min; ++ip)
+            {
+              if ((*jd.pt_calib)[k] >= JetPartner::pt_min[ip])
+              {
+                h.h2PairDphi[ip][im][static_cast<size_t>(icc)]->Fill(pt, adphi);
+              }
+            }
+          });
+      const QVec &qo = q[m_opp_arm[ih]];
+      const double re = ux * qo.x + uy * qo.y;
+      for (size_t ig = 0; ig < JetPartner::N_WINDOWS; ++ig)
+      {
+        for (size_t ip = 0; ip < JetPartner::n_pt_min; ++ip)
+        {
+          if (best[ig] >= JetPartner::pt_min[ip])
+          {
+            h.p2uQopp_re_tag[ig][ip][im]->Fill(cent, pt, re);
+            h.h2JetPtCent_tag[ig][ip][im]->Fill(cent, pt);
+          }
+        }
       }
     }
   }
