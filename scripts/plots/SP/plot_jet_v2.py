@@ -14,8 +14,8 @@ Method (tasks/jet-v2-sp.md, "Combining in the plot script"):
    the jets), at the raw, recentered (qx_rec_* of the tree) and flattened Q levels;
 2. the runs are summed into G groups of consecutive runs with about equal selected events (the jackknife groups);
 3. per 1% bin: v2^h = <u Q_opp*>_h / sqrt(<Q_S Q_N*>), for the jets at eta > 0 (with Q_S) and eta < 0 (with Q_N);
-4. per centrality class: the jet-weighted average of the 1% values, per eta half and for both together. pT thresholds
-   (pT_calib >= X) and exclusive pT bins are merged from the 1 GeV bins before step 3;
+4. per centrality class: the jet-weighted average of the 1% values, per eta half and for both together. The exclusive pT_calib
+   windows (PT_WINDOWS: 5 GeV up to 40 GeV, then 40-50 and 50-60 GeV) are merged from the 1 GeV bins before step 3;
 5. errors: delete-one jackknife over the G groups, sigma^2 = (G - 1)/G Sum (v_g - v_mean)^2. Differences (iter - iternf,
    same - opposite side, with - without flow-failure events, level ratios) are jackknifed as differences, so their
    correlation is kept. The naive per-jet error (profile spread, jets of one event treated as independent) is written to
@@ -25,63 +25,64 @@ Jets: every plot shows the iter (flow) jets only (MAIN), except the one flow vs 
 flow-failure plots F1 (jets) and F2, which can only use iternf (the only jet type stored for flow-failure events). The
 CSVs keep both jet types.
 
-Outputs, under --output-dir (pt<X>: the threshold of --threshold, unless the plot scans it). C1 has no raw level (the
+Outputs, under --output-dir (pt<lo>_<hi>: the pT window of --pt-window, unless the plot scans the windows). C1 has no raw level (the
 in-time jets have none):
   q_vectors/Q1_ref_levels.png                 <Re(Q_S Q_N*)> vs centrality (1% bins) at the raw, recentered and flattened levels
   q_vectors/Q1_arm_scale.png                  <|Q_S|^2>, <|Q_N|^2> and their ratio
   q_vectors/Q2_ref_imag.png                   Im/Re of <Q_S Q_N*> and its phase (the S-N event-plane rotation), recentered and flattened
   q_vectors/Q2_jet_u_<r>.png                  <cos 2phi>, <sin 2phi> of the jets vs pT_calib, 0-60%
-  q_vectors/Q2_imag_v2_<r>_pt<X>.png          Im<u Q_opp*> / sqrt(<Q_S Q_N*>) against the real v2
+  q_vectors/Q2_imag_v2_<r>_pt<lo>_<hi>.png    Im<u Q_opp*> / sqrt(<Q_S Q_N*>) against the real v2
   q_vectors/Q2_ep_status.png                  ep_status fractions per 1% bin
   q_vectors/Q2_runs_q.png                     per run: <Q_raw> and <Q> (flattened) of each arm, 0-60%
   q_vectors/Q2_runs_ref.png                   per run: <Q_S Q_N*> (20-40%), its phase and <|Q_S|^2>/<|Q_N|^2> (0-60%)
   flow_failure/F1_failure_events.png          flow-failure fraction of events vs centrality and per run
-  flow_failure/F1_failure_jets_<r>.png        fraction of the iternf jets in flow-failure events per class and threshold
+  flow_failure/F1_failure_jets_<r>.png        fraction of the iternf jets in flow-failure events per class and pT window
   flow_failure/F1_seeds_calov2.png            seeds_iter and calo_v2_iter, failed vs OK events
-  flow_failure/F2_iternf_ffail_<r>_pt<X>.png  iternf v2 with and without the flow-failure events
-  v2/V1_<r>_pt<X>.png                         v2{SP} vs centrality
-  v2/V1_eta_<r>_pt<X>.png                     v2 of the eta > 0 and eta < 0 jets, their average and sqrt(v2^{eta>0} v2^{eta<0})
-  v2/V2_<r>_thresholds.png                    V1 for every threshold of the scan
-  v2/V3_<r>_ptbins.png                        v2 vs pT_calib (exclusive bins) per 20% class
-  v2/V4_<r>.png                               v2 and its jackknife error vs threshold per 20% class
-  nonflow/N1_<r>_pt<X>.png                    same- vs opposite-side v2 and the difference (non-flow)
-  q_levels/C1_levels_<r>_pt<X>.png            v2 at the recentered and flattened Q levels
+  flow_failure/F2_iternf_ffail_<r>_pt<lo>_<hi>.png iternf v2 with and without the flow-failure events
+  v2/V1_<r>_pt<lo>_<hi>.png                   v2{SP} vs centrality
+  v2/V1_eta_<r>_pt<lo>_<hi>.png               v2 of the eta > 0 and eta < 0 jets, their average and sqrt(v2^{eta>0} v2^{eta<0})
+  v2/V2_<r>_ptwindows.png                     V1 for every pT window
+  v2/V3_<r>_ptbins.png                        v2 vs pT_calib (the windows) per 20% class
+  v2/V4_<r>.png                               v2 and its jackknife (and naive) error vs pT window per 20% class
+  nonflow/N1_<r>_pt<lo>_<hi>.png              same- vs opposite-side v2 and the difference (non-flow)
+  q_levels/C1_levels_<r>_pt<lo>_<hi>.png      v2 at the recentered and flattened Q levels
   distributions/D1_qsqn.png                   Re(Q_S Q_N*) distributions per 10% class with the exact means
   distributions/D1_uq_<r>.png                 Re(u Q_opp*) distributions per pT class and 20% class with the exact means
   distributions/D2_dphi_<r>.png               |Q_opp|-weighted phi_jet - Psi_opp per pT class and 20% class, with the Fourier fit
   distributions/D2_terms_<r>.png              the fit coefficients vs pT: c2 fit / c2 SP (= 1 by construction), s2, c4, s4, c6, chi2/ndf
   csv/d2_fits.csv                             every D2 fit, both jet types
-  run_groups/R1_runs_<r>.png                  per-run v2 (>= 10 GeV, 0-20%) with the nominal and the run's own reference flow; central share
+  run_groups/R1_runs_<r>.png                  per-run v2 (10-15 GeV, 0-20%) with the nominal and the run's own reference flow; central share
   run_groups/R2_corr_<r>.png                  per-run v2: 0-20% vs the central share and the run's reference flow; 20-40% (normal-band
                                               runs) vs the jets per event, and the jets per event vs run
-  run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(own ref.) / v2(nominal) - 1 vs threshold
-  run_groups/R4_groups_<r>.png                v2 of each run group alone (naive errors) vs group, per threshold and 20% class,
+  run_groups/R3_jk_<r>.png                    jackknife / naive error and v2(own ref.) / v2(nominal) - 1 vs pT window
+  run_groups/R4_groups_<r>.png                v2 of each run group alone (naive errors) vs group, per pT window and 20% class,
                                               with the full sample and its jackknife error
-  run_groups/R5_loo_<r>.png                   the leave-one-out values v_(-g) of the jackknife, per threshold and 20% class
+  run_groups/R5_loo_<r>.png                   the leave-one-out values v_(-g) of the jackknife, per pT window and 20% class
   distributions/D1_uq_main_<r>.png            Re(u Q_opp*) for 10-15, 30-40, 40-60 GeV with mean, RMS and a Gaussian (all jets)
-  v2/V0_terms_<r>_pt<X>.png                   the two SP terms per 10% class: numerator per eta half and reference flow
-  walkthrough/S1_jets_<r>_pt<X>.png           step by step to v2 vs centrality (nominal jets, the threshold): 1 the jets (pT spectrum
-                                              with the threshold, jets per 1% bin and eta half)
+  v2/V0_terms_<r>_pt<lo>_<hi>.png             the two SP terms per 10% class: numerator per eta half and reference flow
+  walkthrough/S1_jets_<r>_pt<lo>_<hi>.png     step by step to v2 vs centrality (nominal jets, the pT window): 1 the jets (pT
+                                              spectrum with the window, jets per 1% bin and eta half)
   walkthrough/S2_reference_flow.png           2 Re<Q_S Q_N*> and its square root per 1% bin (all selected events)
   walkthrough/S2d_qsqn_dist.png               2 the per-event Re(Q_S Q_N*) distribution in three 1% bins (mean = the S2 point)
-  walkthrough/S3_numerator_<r>_pt<X>.png      3 Re<u Q_opp*> per 1% bin and eta half
-  walkthrough/S3d_uq_dist_<r>_pt<X>.png       3 the per-jet Re(u Q_opp*) distribution in three 1% bins (all jets < 100 GeV,
-                                              both eta halves: the only per-jet distribution the macro stores)
-  walkthrough/S4_ratio_<r>_pt<X>.png          4 v2 per 1% bin, per eta half and both halves
-  walkthrough/S5_average_<r>_pt<X>.png        5 the jet-weighted mean into 10% classes, with the weight of each 1% bin
-  walkthrough/S5d_v2_per_jet_<r>_pt<X>.png    5 per jet Re(u Q_opp*) / v2^ref of its 1% bin per 10% class: the class v2 is its mean
-  walkthrough/S6_errors_<r>_pt<X>.png         6 the leave-one-out values v_(-g) - v per class and the jackknife error
-  csv/walkthrough_<r>_pt<X>.csv               every number of S1-S6 per 1% bin and 10% class
-  timing_cut/T1_<r>_pt<X>.png                 v2 vs centrality, all jets vs in-time jets, and in time - all
-  timing_cut/T2_<r>.png                       v2 vs threshold per 20% class, all and in time, and in time - all
-  timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib per 20% class (selected and calo v2 cut events)
+  walkthrough/S3_numerator_<r>_pt<lo>_<hi>.png 3 Re<u Q_opp*> per 1% bin and eta half
+  walkthrough/S3d_uq_dist_<r>_pt<lo>_<hi>.png 3 the per-jet Re(u Q_opp*) distribution in three 1% bins (all jets of the
+                                              stored pT classes that cover the window, both eta halves: the only per-jet
+                                              distribution the macro stores)
+  walkthrough/S4_ratio_<r>_pt<lo>_<hi>.png    4 v2 per 1% bin, per eta half and both halves
+  walkthrough/S5_average_<r>_pt<lo>_<hi>.png  5 the jet-weighted mean into 10% classes, with the weight of each 1% bin
+  walkthrough/S5d_v2_per_jet_<r>_pt<lo>_<hi>.png 5 per jet Re(u Q_opp*) / v2^ref of its 1% bin per 10% class: the class v2 is its mean
+  walkthrough/S6_errors_<r>_pt<lo>_<hi>.png   6 the leave-one-out values v_(-g) - v per class and the jackknife error
+  csv/walkthrough_<r>_pt<lo>_<hi>.csv         every number of S1-S6 per 1% bin and 10% class
+  timing_cut/T1_<r>_pt<lo>_<hi>.png           v2 vs centrality, all jets vs in-time jets, and in time - all
+  timing_cut/T2_<r>.png                       v2 vs pT window per 20% class, all and in time, and in time - all
+  timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib (the windows, 60-100, >= 100) per 20% class (selected and calo v2 cut events)
   timing_cut/T4_tcorr_<r>.png                 t - t0 - f(x) per pT class and 20% class, with the window
   calo_v2_cut/W1_calo_v2.png                  calo v2 (flow subtraction): cut fraction per 1% bin, distributions per 10% class, per run
   calo_v2_cut/W2_leadpt_<r>.png               calo v2 vs leading-jet pT_calib per 20% class (before the cut)
   calo_v2_cut/W2_cutfrac_<r>.png              fraction of events cut vs leading-jet pT_calib per 20% class
-  calo_v2_cut/W3_cutjets_<r>.png              jets of the cut events / all jets vs threshold per 20% class
-  calo_v2_cut/W4_<r>_pt<X>.png                v2 with and without the cut events
-  flow_vs_noflow/X1_<r>.png                   the flow vs no-flow comparison: v2 vs threshold per 20% class of both jet types, and
+  calo_v2_cut/W3_cutjets_<r>.png              jets of the cut events / all jets vs pT window per 20% class
+  calo_v2_cut/W4_<r>_pt<lo>_<hi>.png          v2 with and without the cut events
+  flow_vs_noflow/X1_<r>.png                   the flow vs no-flow comparison: v2 vs pT window per 20% class of both jet types, and
                                               flow - no flow
   csv/v2.csv                                  every v2 (jet, radius, jet selection, level, pairing, flow-failure / calo v2 cut events,
                                               reference-flow normalization, pT, class)
@@ -89,7 +90,7 @@ in-time jets have none):
   csv/runs.csv                                per run: events, the f4a event count, luminosity, group, <Q_S Q_N*>, phase,
                                               the per-run v2 (in-time jets)
   csv/timing_kept.csv                         jets, all and in time, per jet, radius, 20% class and pT bin (selected events)
-  csv/calo_v2_cut_jets.csv                    jets of the selected and of the cut events, all and in time, per class and threshold
+  csv/calo_v2_cut_jets.csv                    jets of the selected and of the cut events, all and in time, per class and pT window
 """
 
 import argparse
@@ -118,7 +119,7 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 5                                          # 5: nrm rows and jrun for the in-time jets (the nominal); 2: per-run jet sums (jrun), h2DphiQw variances, per-run calo v2 / seeds means; 3: per-run reference-flow normalization (nrm rows); 4: jetV2/12-07-26 (recentered Q from the tree, in-time jets, calo v2 cut events, timing and calo v2 QA)
+CACHE_VERSION = 6                                          # 6: jrun and jthr per exclusive pT window (PT_WINDOWS) instead of per threshold; 5: nrm rows and jrun for the in-time jets (the nominal); 2: per-run jet sums (jrun), h2DphiQw variances, per-run calo v2 / seeds means; 3: per-run reference-flow normalization (nrm rows); 4: jetV2/12-07-26 (recentered Q from the tree, in-time jets, calo v2 cut events, timing and calo v2 QA)
 
 JETS = ("iter", "iternf")
 MAIN = "iter"                                              # the jets of every plot; iternf only in the X1 comparison
@@ -141,8 +142,9 @@ N_CENT = 60                                                # 1% bins, 0-60%
 N_PT = 91                                                  # 1 GeV calibrated pT bins 10-100 GeV + overflow
 PT_LO = np.append(np.arange(10, 100), 100.0)               # low edge of each pT bin
 PT_HI = np.append(np.arange(11, 101), np.inf)
-THRESHOLDS = (10, 15, 20, 25, 30, 40)
-PT_BINS = ((10, 15), (15, 20), (20, 25), (25, 30), (30, 40), (40, 60), (60, 100), (100, np.inf))
+# Exclusive pT_calib windows of every v2 plot (no thresholds): 5 GeV up to 40 GeV, then 10 GeV (few jets above 40 GeV)
+PT_WINDOWS = ((10, 15), (15, 20), (20, 25), (25, 30), (30, 35), (35, 40), (40, 50), (50, 60))
+PT_QA = PT_WINDOWS + ((60, 100), (100, np.inf))            # jet counts (in-time fraction): the windows and the tail
 DIST_PT = ((10, 15), (15, 20), (20, 25), (25, 30), (30, 40), (40, 60), (60, 100))     # pT classes of h2uQ_re / h2DphiQw
 CENT1 = tuple((c, c + 1) for c in range(N_CENT))
 CENT10 = tuple((c, c + 10) for c in range(0, N_CENT, 10))
@@ -172,7 +174,7 @@ FR = {n: i for i, n in enumerate(FROWS)}
 
 HEVENT_SEL = -1                                            # the last hEvent bin: the selected events
 HEVENT_NOFF = 5                                            # "No Flow Failure": before the calo v2 cut
-# Per-run jet summary (jrun): per (jet, radius) of JRUN_KEYS, threshold of THRESHOLDS, (Sum Re(u Q_opp*), Sum Re(u Q_opp*)^2,
+# Per-run jet summary (jrun): per (jet, radius) of JRUN_KEYS, pT window of PT_WINDOWS, (Sum Re(u Q_opp*), Sum Re(u Q_opp*)^2,
 # jets, Sum Re(u Q_opp*) / sqrt(res_run)) per 1% bin, opposite-side arm, flattened Q, NOMINAL jet selection
 JRUN_KEYS = tuple((j, r) for j in JETS for r in RADII)
 
@@ -194,6 +196,12 @@ def prof_sums(h):
 def div(a, b):
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(b != 0, a / np.where(b != 0, b, 1), 0.0)
+
+
+def cdiv(a, b):
+    """a / b, NaN where b = 0: a class without jets has no v2 (not 0)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(b != 0, a / np.where(b != 0, b, 1), np.nan)
 
 
 def read_layout(path):
@@ -317,12 +325,12 @@ def load_jets(task):
                         d["tcorr"][(j, r, ic)] = f[f"h2TimeCorrPt_{j}_{r}_cent_{clo}_{chi}"].values(flow=True).astype(np.float64)
                         d["leadpt"][(j, r, ic)] = f[f"h2CaloV2LeadPt_{j}_{r}_cent_{clo}_{chi}"].values(flow=True).astype(np.float64)
                     d["tnan"][(j, r)] = f[f"hTimeNaNPt_{j}_{r}"].values(flow=True).astype(np.float64)
-            jr = np.zeros((len(JRUN_KEYS), len(THRESHOLDS), 4, N_CENT))
+            jr = np.zeros((len(JRUN_KEYS), len(PT_WINDOWS), 4, N_CENT))
             for ik, (j, r) in enumerate(JRUN_KEYS):
                 for h in HEMIS:
                     a, arm = d["jets"][(j, r, h, NOMINAL)], OPP[h]
-                    for it, t in enumerate(THRESHOLDS):
-                        m = PT_LO >= t
+                    for it, (lo, hi) in enumerate(PT_WINDOWS):
+                        m = pt_mask(lo, hi)
                         jr[ik, it, 0] += a[JR[f"re_{arm}"]][:, m].sum(-1, dtype=np.float64)
                         jr[ik, it, 1] += a[JR[f"y2_{arm}"]][:, m].sum(-1, dtype=np.float64)
                         jr[ik, it, 2] += a[JR["cnt"]][:, m].sum(-1, dtype=np.float64)
@@ -390,15 +398,15 @@ def load_inputs(tasks, n_jobs, n_groups, timer):
                 store[k] = store.get(k, 0) + v
         pt_under += d["pt_under"]
         jrun[run] = d["jrun"]
-        # per run, per radius: iternf jets (OK, failure events) at pT_calib >= each threshold, 0-60%
+        # per run, per radius: iternf jets (OK, failure events) per pT window, 0-60%
         for r in RADII:
-            arr = np.zeros((2, len(THRESHOLDS)))
+            arr = np.zeros((2, len(PT_WINDOWS)))
             for h in HEMIS:
                 ok = d["jets"][("iternf", r, h, "all")][JR["cnt"]].sum(axis=0)
                 fl = d["ff"][(r, h)][FR["cnt"]].sum(axis=0)
-                for it, t in enumerate(THRESHOLDS):
-                    arr[0, it] += ok[PT_LO >= t].sum()
-                    arr[1, it] += fl[PT_LO >= t].sum()
+                for it, (lo, hi) in enumerate(PT_WINDOWS):
+                    arr[0, it] += ok[pt_mask(lo, hi)].sum()
+                    arr[1, it] += fl[pt_mask(lo, hi)].sum()
             jthr[(run, r)] = arr
     if ex:
         ex.shutdown()
@@ -430,6 +438,27 @@ def jk(rows):
 
 def pt_mask(lo, hi=np.inf):
     return (PT_LO >= lo) & (PT_HI <= hi)
+
+
+def win_x(wins=PT_WINDOWS, top=130):
+    """Centres and half widths of pT windows (an open last window drawn up to top)."""
+    lo = np.array([w[0] for w in wins], dtype=float)
+    hi = np.array([min(w[1], top) for w in wins], dtype=float)
+    return 0.5 * (lo + hi), 0.5 * (hi - lo)
+
+
+def win_label(lo, hi):
+    return rf"${lo:g} \leq p_{{T}}^{{\mathrm{{calib}}}} < {hi:g}$ GeV"
+
+
+def win_tag(lo, hi):
+    return f"pt{lo:g}_{hi:g}"
+
+
+def dist_cover(lo, hi):
+    """The DIST_PT classes (the pT classes of the stored distributions) that overlap the window [lo, hi), and their range."""
+    cl = [(a, b) for a, b in DIST_PT if a < hi and b > lo]
+    return cl, (cl[0][0], cl[-1][1])
 
 
 def cls_idx(classes):
@@ -504,7 +533,7 @@ class SP:
             s, n = self.jet_sums(j, r, h, row, mask, ffail, cnt="cntn" if run_norm else "cnt", sel=sel, v2cut=v2cut)
             with np.errstate(invalid="ignore", divide="ignore"):
                 w = s if run_norm else np.where(n > 0, s / sq, 0.0)              # n * v2 per 1% bin
-            out[h] = np.stack([div(w[:, i].sum(-1), n[:, i].sum(-1)) for i in idx], axis=-1)
+            out[h] = np.stack([cdiv(w[:, i].sum(-1), n[:, i].sum(-1)) for i in idx], axis=-1)
             wsum, nsum = wsum + w, nsum + n
             if level == "flat" and part == "re" and not ffail and not v2cut:
                 y2 = self.J[(j, r, h, sel)][0, JR[f"y2n_{arm}" if run_norm else f"y2_{arm}"]][..., mask].sum(-1)
@@ -512,7 +541,7 @@ class SP:
                     vy = np.maximum(np.where(n[0] > 0, y2 / np.where(n[0] > 0, n[0], 1) - div(s[0], n[0]) ** 2, 0.0), 0.0)
                 # Sum n^2 sigma^2(v2_bin), sigma^2 = vy / (n res) (vy already divided by res_run for norm="run")
                 var = var + (n[0] * vy if run_norm else n[0] * vy / sq[0] ** 2)
-        out["avg"] = np.stack([div(wsum[:, i].sum(-1), nsum[:, i].sum(-1)) for i in idx], axis=-1)
+        out["avg"] = np.stack([cdiv(wsum[:, i].sum(-1), nsum[:, i].sum(-1)) for i in idx], axis=-1)
         with np.errstate(invalid="ignore"):
             p, q = out["etapos"], out["etaneg"]
             out["sf"] = np.where((p > 0) & (q > 0), np.sqrt(np.abs(p * q)), np.nan)
@@ -608,6 +637,17 @@ def finish_cent(ax, axr, xmax=N_CENT):
         ax.set_xlabel("Centrality [%]")
 
 
+def tight_ylim(axs, top=0.3, pad=0.05):
+    """Common y range of axs from their data (points and error bars) and 0, with the top fraction top left free for the
+    text and legend."""
+    axs = np.ravel(axs)
+    lo = min(min(a.dataLim.y0 for a in axs), 0.0)
+    hi = max(max(a.dataLim.y1 for a in axs), 0.0)
+    lo -= pad * (hi - lo)
+    for a in axs:
+        a.set_ylim(lo, lo + (hi - lo) / (1 - top))
+
+
 def headroom(ax, frac=1.6, bottom=None):
     lo, hi = ax.get_ylim()
     b = lo if bottom is None else bottom
@@ -618,9 +658,9 @@ class Ctx:
     """What every plot needs: the SP object, the runs, the luminosity, the output dir and options. sel: the jet
     selection of the V, N, C and D2 plots (set per pass in main)."""
 
-    def __init__(self, sp, inputs, lumi, out, thr, save_pdf, windows):
+    def __init__(self, sp, inputs, lumi, out, win, save_pdf, windows):
         self.sp, self.inputs, self.runs, self.lumi = sp, inputs, inputs["runs"], lumi
-        self.out, self.thr, self.save_pdf, self.G = out, thr, save_pdf, inputs["n_groups"]
+        self.out, self.win, self.save_pdf, self.G = out, win, save_pdf, inputs["n_groups"]
         self.windows, self.sel = windows, NOMINAL
         self.dist = None                                        # the walk-through distributions (load_walk_dists)
 
@@ -639,6 +679,15 @@ class Ctx:
     @property
     def sfx(self):
         return SEL_SUFFIX[self.sel]
+
+    @property
+    def wtag(self):
+        """File-name tag of the selected pT window, e.g. pt30_35."""
+        return win_tag(*self.win)
+
+    @property
+    def wmask(self):
+        return pt_mask(*self.win)
 
     def tline(self, r, sel=None):
         """The in-time line of sel (default: self.sel); empty for all jets."""
@@ -756,7 +805,7 @@ def plot_q2_imag_v2(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
     fig, ax, axr = ratio_fig()
-    m = pt_mask(c.thr)
+    m = c.wmask
     re = sp.v2(MAIN, r, m, CENT10, sel=c.sel)["avg"]
     im = sp.v2(MAIN, r, m, CENT10, part="im", sel=c.sel)["avg"]
     v, e = jk(re)
@@ -767,13 +816,13 @@ def plot_q2_imag_v2(c, r):
     ax.axhline(0, color="gray", linestyle=":")
     ax.set_ylabel(r"$\langle u\, Q_{\mathrm{opp}}^{*} \rangle / \sqrt{\langle Q_{S} Q_{N}^{*} \rangle}$")
     headroom(ax, 1.7)
-    info(ax, ["Imaginary part", JET_LABEL[MAIN], *EVENT_LINES, jet_line(r, c.thr), c.tline(r), SP_LINE, c.jk_line], fs=14)
+    info(ax, ["Imaginary part", JET_LABEL[MAIN], *EVENT_LINES, jet_line(r, *c.win), c.tline(r), SP_LINE, c.jk_line], fs=14)
     ax.legend(loc="upper right", fontsize=13, frameon=False, ncol=1)
     c.header(ax, r)
     axr.set_ylabel(r"Im / $\sigma$", fontsize=15)
     axr.set_ylim(-4, 4)
     finish_cent(ax, axr)
-    c.save(fig, f"q_vectors/Q2_imag_v2_{r}_pt{c.thr}.png")
+    c.save(fig, f"q_vectors/Q2_imag_v2_{r}_{c.wtag}.png")
 
 
 def plot_q2_ep_status(c):
@@ -886,22 +935,23 @@ def plot_f1(c):
 
     for r in RADII:
         fig, ax = plt.subplots(figsize=(11, 8))
-        for it, t in enumerate(THRESHOLDS):
-            m = pt_mask(t)
+        nw = len(PT_WINDOWS)
+        for it, (lo, hi) in enumerate(PT_WINDOWS):
+            m = pt_mask(lo, hi)
             n_ok = sum(c.sp.J[("iternf", r, h, "all")][0, JR["cnt"]][:, m].sum(-1) for h in HEMIS)
             n_ff = sum(c.sp.F[(r, h)][0, FR["cnt"]][:, m].sum(-1) for h in HEMIS)
             a, b = to_classes(n_ff, 10), to_classes(n_ok, 10)
             f = div(a, a + b)
             e = np.sqrt(np.maximum(a, 0)) / np.where(a + b > 0, a + b, np.nan)
-            points(ax, CENT10, np.where(f > 0, f, np.nan), e, off=(it - 2.5) * 0.8, color=plt.cm.viridis(it / 5),
-                   label=rf"$p_{{T}}^{{\mathrm{{calib}}}} \geq {t}$ GeV")
+            points(ax, CENT10, np.where(f > 0, f, np.nan), e, off=(it - (nw - 1) / 2) * 0.8,
+                   color=plt.cm.viridis(it / (nw - 1)), label=win_label(lo, hi))
         ax.set_yscale("log")
         ax.set_ylabel("No-flow jets in flow-failure events / all")
         info(ax, ["Jets lost by the flow-failure cut", ALL_JETS_LINE, r"$|z| < 10$ cm & MB, Good Calo-Cent, calibrated sEPD $Q$",
                   jet_line(r, 10).replace(r", $p_{T}^{\mathrm{calib}} \geq 10$ GeV", "")], fs=14)
-        ax.legend(loc="upper right", fontsize=13, frameon=False)
+        ax.legend(loc="upper right", fontsize=12, frameon=False, ncol=2)
         finish_cent(ax, None)
-        ax.set_ylim(ax.get_ylim()[0], ax.get_ylim()[1] * 30)
+        ax.set_ylim(ax.get_ylim()[0], ax.get_ylim()[1] * 300)
         c.header(ax, r)
         c.save(fig, f"flow_failure/F1_failure_jets_{r}.png")
 
@@ -931,7 +981,7 @@ def plot_f1(c):
 def plot_f2(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     fig, ax, axr = ratio_fig()
     a = sp.v2("iternf", r, m, CENT10)["avg"]
     b = sp.v2("iternf", r, m, CENT10, ffail=True)["avg"]
@@ -943,13 +993,13 @@ def plot_f2(c, r):
     points(axr, CENT10, v, e, color="black", xerr=True)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     headroom(ax, 1.9, bottom=0)
-    info(ax, [JET_LABEL["iternf"], ALL_JETS_LINE, r"$|z| < 10$ cm & MB, Good Calo-Cent, calibrated sEPD $Q$", jet_line(r, c.thr),
+    info(ax, [JET_LABEL["iternf"], ALL_JETS_LINE, r"$|z| < 10$ cm & MB, Good Calo-Cent, calibrated sEPD $Q$", jet_line(r, *c.win),
               SP_LINE, c.jk_line], fs=14)
     ax.legend(loc="upper right", fontsize=13, frameon=False)
     c.header(ax, r)
     axr.set_ylabel("With - without", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"flow_failure/F2_iternf_ffail_{r}_pt{c.thr}.png")
+    c.save(fig, f"flow_failure/F2_iternf_ffail_{r}_{c.wtag}.png")
 
 
 # V: v2{SP}
@@ -966,22 +1016,22 @@ def draw_jets(ax, sp, r, mask, classes, xerr=True, sel=NOMINAL, **kw):
 def plot_v1(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     fig, ax = plt.subplots(figsize=(11, 8))
     draw_jets(ax, sp, r, m, CENT10, sel=c.sel)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     finish_cent(ax, None)
     headroom(ax, 1.9, bottom=0)
-    info(ax, [f"Jet v2 SP, R = {RADII[r]['r']:g}", JET_LABEL[MAIN], *EVENT_LINES, jet_line(r, c.thr), c.tline(r), SP_LINE,
+    info(ax, [f"Jet v2 SP, R = {RADII[r]['r']:g}", JET_LABEL[MAIN], *EVENT_LINES, jet_line(r, *c.win), c.tline(r), SP_LINE,
               c.jk_line], fs=14)
     c.header(ax, r)
-    c.save(fig, f"v2/V1_{r}_pt{c.thr}.png")
+    c.save(fig, f"v2/V1_{r}_{c.wtag}.png")
 
 
 def plot_v1_eta(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     j = MAIN
     o = sp.v2(j, r, m, CENT10, sel=c.sel)
     fig, ax, axr = ratio_fig()
@@ -994,34 +1044,34 @@ def plot_v1_eta(c, r):
     points(axr, CENT10, v, e, color="black", xerr=True)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     headroom(ax, 2.0, bottom=0)
-    info(ax, [JET_LABEL[j], *EVENT_LINES, jet_line(r, c.thr), c.tline(r), c.jk_line], fs=14)
+    info(ax, [JET_LABEL[j], *EVENT_LINES, jet_line(r, *c.win), c.tline(r), c.jk_line], fs=14)
     ax.legend(loc="upper right", fontsize=13, frameon=False)
     c.header(ax, r)
     axr.set_ylabel(r"$v_{2}^{\eta>0} - v_{2}^{\eta<0}$", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"v2/V1_eta_{r}_pt{c.thr}.png")
+    c.save(fig, f"v2/V1_eta_{r}_{c.wtag}.png")
 
 
-def plot_v2_thresholds(c, r):
+def plot_v2_windows(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
-    fig, axs = plt.subplots(2, 3, figsize=(22, 13), sharex=True, sharey=True, gridspec_kw={"hspace": 0.06, "wspace": 0.05})
-    for ax, t in zip(axs.flat, THRESHOLDS):
-        draw_jets(ax, sp, r, pt_mask(t), CENT10, sel=c.sel)
+    fig, axs = plt.subplots(2, 4, figsize=(26, 13), sharex=True, sharey=True, gridspec_kw={"hspace": 0.06, "wspace": 0.05})
+    for ax, (lo, hi) in zip(axs.flat, PT_WINDOWS):
+        draw_jets(ax, sp, r, pt_mask(lo, hi), CENT10, sel=c.sel)
         ax.axhline(0, color="gray", linestyle=":")
-        ax.text(0.05, 0.94, rf"$p_{{T}}^{{\mathrm{{calib}}}} \geq {t}$ GeV", transform=ax.transAxes, fontsize=18, va="top")
+        ax.text(0.05, 0.94, win_label(lo, hi), transform=ax.transAxes, fontsize=18, va="top")
     for ax in axs[-1]:
         ax.set_xlabel("Centrality [%]")
         ax.set_xlim(0, N_CENT)
     for ax in axs[:, 0]:
         ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
-    axs[0, 0].set_ylim(-0.15, 0.95)                                      # 50-60% at the high thresholds can go outside
-    axs[0, 2].legend(loc="upper right", fontsize=14, frameon=False)
-    axs[1, 0].text(0.05, 0.84, "\n".join(l for l in [*EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", c.tline(r), SP_LINE, c.jk_line] if l),
-                   transform=axs[1, 0].transAxes, fontsize=12, va="top")
-    c.header(axs[0, 2], r)
-    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.07, top=0.95)
-    save_fig(fig, c.out / f"v2/V2_{r}_thresholds.png", c.save_pdf)
+    tight_ylim(axs, top=0.35)
+    axs[0, -1].legend(loc="upper right", fontsize=14, frameon=False)
+    axs[0, 0].text(0.05, 0.86, "\n".join(l for l in [*EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", c.tline(r), SP_LINE, c.jk_line] if l),
+                   transform=axs[0, 0].transAxes, fontsize=11, va="top")
+    c.header(axs[0, -1], r)
+    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.07, top=0.95)
+    save_fig(fig, c.out / f"v2/V2_{r}_ptwindows.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1029,23 +1079,21 @@ def plot_v3(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
     fig, axs = plt.subplots(1, 3, figsize=(22, 8), sharey=True, gridspec_kw={"wspace": 0.05})
-    lo_e = np.array([b[0] for b in PT_BINS], dtype=float)
-    hi_e = np.array([min(b[1], 130) for b in PT_BINS], dtype=float)
-    x, xw = 0.5 * (lo_e + hi_e), 0.5 * (hi_e - lo_e)
+    x, xw = win_x()
     for ax, cl in zip(axs, CENT20):
-        v, e = np.full(len(PT_BINS), np.nan), np.full(len(PT_BINS), np.nan)
-        for k, (lo, hi) in enumerate(PT_BINS):
+        v, e = np.full(len(PT_WINDOWS), np.nan), np.full(len(PT_WINDOWS), np.nan)
+        for k, (lo, hi) in enumerate(PT_WINDOWS):
             vv, ee = jk(sp.v2(MAIN, r, pt_mask(lo, hi), (cl,), sel=c.sel)["avg"][:, 0])
             v[k], e[k] = vv, ee
         ok = np.isfinite(v)
         ax.errorbar(x[ok], v[ok], yerr=e[ok], xerr=xw[ok], fmt="o", color=JET_COLOR[MAIN], label=JET_LABEL[MAIN],
                     markersize=7, elinewidth=1.6)
         ax.axhline(0, color="gray", linestyle=":")
-        ax.set_xlim(10, 130)
-        ax.set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV] (last bin $\geq 100$)")
+        ax.set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
+        ax.set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
         ax.text(0.05, 0.94, f"{cl[0]}-{cl[1]}%", transform=ax.transAxes, fontsize=20, va="top", weight="bold")
     axs[0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
-    axs[0].set_ylim(-0.3, 1.1)
+    tight_ylim(axs, top=0.35)
     axs[2].legend(loc="upper right", fontsize=14, frameon=False)
     axs[1].text(0.95, 0.96, "\n".join(l for l in [*EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", c.tline(r), SP_LINE, c.jk_line] if l),
                 transform=axs[1].transAxes, fontsize=12, va="top", ha="right")
@@ -1059,24 +1107,26 @@ def plot_v4(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
     fig, axs = plt.subplots(2, 3, figsize=(22, 12), sharex=True, gridspec_kw={"hspace": 0.06, "wspace": 0.22})
-    t = np.array(THRESHOLDS, dtype=float)
+    t, tw = win_x()
     j = MAIN
     for col, cl in enumerate(CENT20):
         v, e, nv = [], [], []
-        for th in THRESHOLDS:
-            o = sp.v2(j, r, pt_mask(th), (cl,), sel=c.sel)
+        for lo, hi in PT_WINDOWS:
+            o = sp.v2(j, r, pt_mask(lo, hi), (cl,), sel=c.sel)
             vv, ee = jk(o["avg"][:, 0])
             v.append(vv)
             e.append(ee)
             nv.append(o["naive"][0] if "naive" in o else np.nan)
         v, e, nv = map(np.array, (v, e, nv))
-        axs[0, col].errorbar(t, v, yerr=e, fmt="o-", color=JET_COLOR[j], label=JET_LABEL[j], markersize=7)
+        axs[0, col].errorbar(t, v, yerr=e, xerr=tw, fmt="o", color=JET_COLOR[j], label=JET_LABEL[j], markersize=7)
         axs[1, col].plot(t, e, "o-", color=JET_COLOR[j], label="jackknife")
         axs[1, col].plot(t, nv, "o--", color=JET_COLOR[j], alpha=0.5, mfc="white", label="naive (per jet)")
         axs[0, col].text(0.05, 0.94, f"{cl[0]}-{cl[1]}%", transform=axs[0, col].transAxes, fontsize=20, va="top", weight="bold")
         axs[0, col].axhline(0, color="gray", linestyle=":")
+        tight_ylim(axs[0, col], top=0.25)
         axs[1, col].set_yscale("log")
-        axs[1, col].set_xlabel(r"Threshold: $p_{T}^{\mathrm{calib}} \geq$ [GeV]")
+        axs[1, col].set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
+        axs[1, col].set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
     axs[0, 0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     axs[1, 0].set_ylabel(r"Stat. error on $v_{2}$")
     axs[0, 2].legend(loc="upper right", fontsize=13, frameon=False)
@@ -1093,7 +1143,7 @@ def plot_v4(c, r):
 def plot_n1(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     j = MAIN
     fig, ax, axr = ratio_fig()
     o = sp.v2(j, r, m, CENT10, sel=c.sel)["avg"]
@@ -1106,18 +1156,18 @@ def plot_n1(c, r):
     points(axr, CENT10, v, e, color="black", xerr=True)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     headroom(ax, 1.9, bottom=0)
-    info(ax, [JET_LABEL[j], *EVENT_LINES, jet_line(r, c.thr), c.tline(r), c.jk_line], fs=14)
+    info(ax, [JET_LABEL[j], *EVENT_LINES, jet_line(r, *c.win), c.tline(r), c.jk_line], fs=14)
     ax.legend(loc="upper right", fontsize=13, frameon=False)
     c.header(ax, r)
     axr.set_ylabel("Same - opposite", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"nonflow/N1_{r}_pt{c.thr}.png")
+    c.save(fig, f"nonflow/N1_{r}_{c.wtag}.png")
 
 
 def plot_c1(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     j = MAIN
     fig, ax, axr = ratio_fig()
     levels = LEVELS if c.sel == "all" else ("rec", "flat")
@@ -1130,14 +1180,14 @@ def plot_c1(c, r):
         points(axr, CENT10, v, e, color=LEVEL_COLOR[lv], xerr=True)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     headroom(ax, 1.9)
-    info(ax, [JET_LABEL[j], *EVENT_LINES, jet_line(r, c.thr), c.tline(r), SP_LINE, c.jk_line], fs=14)
+    info(ax, [JET_LABEL[j], *EVENT_LINES, jet_line(r, *c.win), c.tline(r), SP_LINE, c.jk_line], fs=14)
     ax.legend(loc="upper right", fontsize=14, frameon=False)
     c.header(ax, r)
     axr.set_ylabel("Level / Flattened", fontsize=15)
     finish_cent(ax, axr)
     axr.axhline(1, color="gray", linestyle="--")
     axr.set_ylim(0.8, 1.2)
-    c.save(fig, f"q_levels/C1_levels_{r}_pt{c.thr}.png")
+    c.save(fig, f"q_levels/C1_levels_{r}_{c.wtag}.png")
 
 
 # D1: distributions
@@ -1203,7 +1253,7 @@ D1_MAIN_PT = ((10, 15), (30, 40), (40, 60))
 
 
 def plot_d1_uq_main(c, r):
-    """Re(u Q_opp*) per jet for three pT classes (10-15 GeV for contrast, and the classes at the threshold), per 20% class,
+    """Re(u Q_opp*) per jet for three pT classes (10-15 GeV for contrast, and 30-40 and 40-60 GeV), per 20% class,
     with the exact mean, the RMS and a Gaussian of the same mean and RMS. All jets: the macro stores these for all jets only."""
     hep.style.use("ATLAS")
     edges = c.inputs["layout"]["uq_edges"]
@@ -1244,11 +1294,11 @@ def plot_d1_uq_main(c, r):
 
 
 def plot_v0_terms(c, r):
-    """The two terms of the SP per 10% class at the threshold: the jet numerator Re<u Q_opp*> per eta half, and the
+    """The two terms of the SP per 10% class in the pT window: the jet numerator Re<u Q_opp*> per eta half, and the
     reference flow sqrt(Re<Q_S Q_N*>), jet-weighted over the 1% bins of the class (v2 is their ratio per 1% bin)."""
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     fig, axs = plt.subplots(2, 1, figsize=(11, 11), sharex=True, gridspec_kw={"hspace": 0.06})
     res = sp.res()                                                                   # (G+1, 60)
     sq = np.sqrt(np.where(res > 0, res, np.nan))
@@ -1272,16 +1322,16 @@ def plot_v0_terms(c, r):
         lo, hi = ax.get_ylim()
         ax.set_ylim(min(lo, 0), hi + 0.9 * (hi - min(lo, 0)))
         ax.legend(loc="upper right", fontsize=14, frameon=False)
-    info(axs[0], ["The two SP terms", JET_LABEL[MAIN], jet_line(r, c.thr), c.tline(r), c.jk_line], fs=13)
+    info(axs[0], ["The two SP terms", JET_LABEL[MAIN], jet_line(r, *c.win), c.tline(r), c.jk_line], fs=13)
     axs[1].text(0.04, 0.95, r"$v_{2} = $ numerator / reference flow, per 1% bin", transform=axs[1].transAxes, va="top", fontsize=14)
     c.header(axs[0], r)
     finish_cent(axs[1], None)
     fig.subplots_adjust(left=0.13, right=0.96, bottom=0.08, top=0.95)
-    save_fig(fig, c.out / f"v2/V0_terms_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"v2/V0_terms_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
-# S: step-by-step walk-through from the inputs to v2 vs centrality (one radius, the threshold, the nominal jets)
+# S: step-by-step walk-through from the inputs to v2 vs centrality (one radius, the pT window, the nominal jets)
 # ---------------------------------------------------------------------------------------------------------------------
 
 X1 = np.arange(N_CENT) + 0.5                                # 1% bin centers
@@ -1338,7 +1388,7 @@ def load_walk_dists(tasks, n_jobs, cache_dir, refresh):
 def walk_terms(c, r):
     """Every number of the walk-through, per 1% bin (G+1 rows each): events, reference flow, per eta half the jets, the
     numerator and v2, and v2 of both halves; per 10% class the jets and v2."""
-    sp, m = c.sp, pt_mask(c.thr)
+    sp, m = c.sp, c.wmask
     t = {"events": sp.E[0, EV["pQSQN_re"], SW], "ref": sp.res()}
     with np.errstate(invalid="ignore"):
         t["sqrt_ref"] = np.sqrt(np.where(t["ref"] > 0, t["ref"], np.nan))
@@ -1365,7 +1415,7 @@ FS_PANEL = 16                                               # multi-panel figure
 
 def walk_text(c, r, title, extra=()):
     tl = c.tline(r)
-    return [title, f"{JET_LABEL[MAIN]} jets" + (", i" + tl[1:] if tl else ""), jet_line(r, c.thr), *extra]
+    return [title, f"{JET_LABEL[MAIN]} jets" + (", i" + tl[1:] if tl else ""), jet_line(r, *c.win), *extra]
 
 
 def fit_y(ax, x, ylo, yhi, top=(), bottom=(), log=False, zero=False, pad=0.03):
@@ -1407,22 +1457,23 @@ def fit_y(ax, x, ylo, yhi, top=(), bottom=(), log=False, zero=False, pad=0.03):
 
 
 def plot_s1(c, r, t):
-    """Step 1: the jets that enter. Left: pT_calib spectrum, all and in-time jets, with the threshold. Right: the in-time
-    jets above the threshold per 1% bin, per eta half."""
+    """Step 1: the jets that enter. Left: pT_calib spectrum, all and in-time jets, with the pT window. Right: the in-time
+    jets of the window per 1% bin, per eta half."""
     hep.style.use("ATLAS")
     fig, (axl, axr) = plt.subplots(1, 2, figsize=(22, 8.5), gridspec_kw={"wspace": 0.22})
     for sel, ls in (("all", "--"), ("tw", "-")):
         n = jet_counts(c, MAIN, r, sel).sum(0)[:-1]                              # 0-60%, 10-100 GeV (no overflow)
         axl.stairs(n, np.append(PT_LO[:-1], 100), color="black", linestyle=ls, linewidth=1.8, label=SEL_LABEL[sel])
-    axl.axvspan(c.thr, 100, color="#fdd0a2", alpha=0.6, lw=0, zorder=0)
-    axl.axvline(c.thr, color="#d95f02", lw=2, zorder=1)
+    axl.axvspan(*c.win, color="#fdd0a2", alpha=0.6, lw=0, zorder=0)
+    for x in c.win:
+        axl.axvline(x, color="#d95f02", lw=2, zorder=1)
     axl.set_yscale("log")
     axl.set_xlim(10, 100)
     axl.set_xlabel(r"$p_{T}^{\mathrm{calib}}$ [GeV]")
     axl.set_ylabel("Jets per GeV, 0-60%")
-    ntw = jet_counts(c, MAIN, r, "tw")[:, pt_mask(c.thr)].sum()
+    ntw = jet_counts(c, MAIN, r, "tw")[:, c.wmask].sum()
     tl = info(axl, ["Step 1: select the jets", JET_LABEL[MAIN], rf"Jets: $|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$",
-                    c.tline(r, "tw"), rf"Shaded: $p_{{T}}^{{\mathrm{{calib}}}} \geq {c.thr}$ GeV, {fmt_n(ntw)} in-time jets"],
+                    c.tline(r, "tw"), f"Shaded: {win_label(*c.win)}, {fmt_n(ntw)} in-time jets"],
               x=0.97, ha="right", fs=FS_INFO)
     axl.legend(loc="lower left", fontsize=FS_LEG, frameon=False)
     for i, h in enumerate(HEMIS):
@@ -1431,7 +1482,7 @@ def plot_s1(c, r, t):
     axr.set_ylabel("In-time jets per 1% centrality bin")
     finish_cent(axr, None)
     tot = [t["n"][lo:hi].sum() for lo, hi in CENT20]
-    tr = info(axr, ["Jets per 1% bin and eta half", jet_line(r, c.thr), c.tline(r),
+    tr = info(axr, ["Jets per 1% bin and eta half", jet_line(r, *c.win), c.tline(r),
                     "0-20 / 20-40 / 40-60%: " + " / ".join(fmt_n(x) for x in tot) + " jets",
                     "Centrality 0 (first bin) never occurs"], fs=FS_INFO)
     leg = axr.legend(loc="upper right", fontsize=FS_LEG, frameon=False)
@@ -1443,7 +1494,7 @@ def plot_s1(c, r, t):
     fit_y(axl, np.r_[xe[:-1], xe[1:]], np.r_[n_all, n_all], np.r_[n_all, n_all], top=[tl], log=True)
     nr = np.maximum(t["n_etapos"], t["n_etaneg"])
     fit_y(axr, np.r_[X1 - 0.5, X1 + 0.5], 0, np.r_[nr, nr], top=[tr, leg], zero=True)
-    save_fig(fig, c.out / f"walkthrough/S1_jets_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S1_jets_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1494,7 +1545,7 @@ def plot_s3(c, r, t):
     fig.subplots_adjust(left=0.13, right=0.96, bottom=0.11, top=0.93)
     fig.canvas.draw()
     fit_y(ax, np.r_[X1, X1], np.r_[pts[0][0], pts[1][0]], np.r_[pts[0][1], pts[1][1]], top=[ti], bottom=[leg])
-    save_fig(fig, c.out / f"walkthrough/S3_numerator_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S3_numerator_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1528,7 +1579,7 @@ def plot_s4(c, r, t):
     fig.canvas.draw()
     fit_y(axs[0], np.r_[X1, X1], np.r_[pts[0][0], pts[1][0]], np.r_[pts[0][1], pts[1][1]], top=[ti], bottom=[leg0])
     fit_y(axs[1], X1, v - e, v + e, top=[leg1], bottom=[tf])
-    save_fig(fig, c.out / f"walkthrough/S4_ratio_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S4_ratio_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1572,7 +1623,7 @@ def plot_s5(c, r, t):
     fig.canvas.draw()
     fit_y(axs[0], np.r_[X1, x - w, x, x + w], np.r_[v - e, cv, cv, cv], np.r_[v + e, cv, cv, cv], top=[ti, *labs], bottom=[leg])
     fit_y(axs[1], np.r_[X1 - 0.5, X1 + 0.5], 0, np.r_[frac, frac], top=[tw], zero=True)
-    save_fig(fig, c.out / f"walkthrough/S5_average_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S5_average_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1612,7 +1663,7 @@ def plot_s6(c, r, t):
     xs = x[None, :] + np.linspace(-3.5, 3.5, G)[:, None]
     fit_y(axs[0], xs, d, d, top=[ti])
     fit_y(axs[1], np.r_[x - w, x, x + w], 0, np.r_[e, e, e], top=labs, zero=True)
-    save_fig(fig, c.out / f"walkthrough/S6_errors_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S6_errors_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1693,21 +1744,28 @@ def plot_s2d(c, t):
 
 
 def walk_uq(c, r, b):
-    """Re(u Q_opp*) per jet in 1% bin b, all jets with c.thr <= pT_calib < 100 GeV, both eta halves: counts (y)."""
-    return sum(c.dist[(r, lo)][b, 1:-1] for lo, _ in DIST_PT if lo >= c.thr)
+    """Re(u Q_opp*) per jet in 1% bin b, all jets of the stored pT classes that cover the window (dist_cover), both eta
+    halves: counts (y)."""
+    return sum(c.dist[(r, lo)][b, 1:-1] for lo, _ in dist_cover(*c.win)[0])
+
+
+def walk_mask(c):
+    """pT mask of the jets in the walk-through distributions: the stored pT classes that cover the window."""
+    return pt_mask(*dist_cover(*c.win)[1])
 
 
 def all_jets_line(c):
-    return rf"All jets, ${c.thr} \leq p_{{T}}^{{\mathrm{{calib}}}} < 100$ GeV, both $\eta$ halves"
+    return f"All jets, {win_label(*dist_cover(*c.win)[1])}, both " + r"$\eta$ halves"
 
 
 def plot_s3d(c, r, t):
     """Step 3, the distributions behind the points: Re(u Q_opp*) per jet in three 1% bins. The macro stores them for all
-    jets up to 100 GeV, both eta halves together; the in-time mean (the nominal) is quoted next to them."""
+    jets in fixed pT classes (DIST_PT), both eta halves together: the classes that cover the window are shown, and the
+    in-time mean of the window (the nominal) is quoted next to them."""
     hep.style.use("ATLAS")
     e0 = c.dist["uq_edges"]
     fig, axs = plt.subplots(2, len(WALK_BINS), figsize=(22, 12), gridspec_kw={"hspace": 0.32, "wspace": 0.2})
-    m_all = pt_mask(c.thr, 100)
+    m_all = walk_mask(c)
     fits = []
     for k, b in enumerate(WALK_BINS):
         counts, edges = rebin(walk_uq(c, r, b), e0, 4)
@@ -1722,10 +1780,11 @@ def plot_s3d(c, r, t):
         tt = dist_text(axs[0, k], [rf"$\bf{{Centrality\ {b}{{-}}{b + 1}\%}}$: {n:.0f} jets",
                                    rf"Mean = {mean * 1e3:.2f} $\times 10^{{-3}}$",
                                    rf"RMS = {rms * 1e3:.0f} $\times 10^{{-3}}$ (mean/RMS = {mean / rms:.2f})",
-                                   rf"In time $\geq {c.thr}$ GeV: {n_tw:.0f} jets, mean {mean_tw * 1e3:.2f} $\times 10^{{-3}}$"])
+                                   f"In time, {win_label(*c.win)}: {n_tw:.0f} jets, mean {mean_tw * 1e3:.2f}"
+                                   + r" $\times 10^{-3}$"])
         lb = (axs[1, k].legend(loc="upper right", fontsize=FS_PANEL - 2, frameon=False) if k > 0 else
               info(axs[1, 0], ["Step 3: the per-jet distribution", JET_LABEL[MAIN], all_jets_line(c),
-                               "(stored for all jets only, < 100 GeV)", "Mean per 1% bin = the S3 point"],
+                               "(stored for all jets only, in fixed pT classes)", "Mean per 1% bin = the S3 point"],
                    x=0.03, fs=FS_PANEL - 1))
         fits += [(axs[0, k], rlog, [tt], True), (axs[1, k], rlin, [lb], False)]
         for ax in axs[:, k]:
@@ -1738,7 +1797,7 @@ def plot_s3d(c, r, t):
     for ax, (xp, yp), arts, log in fits:
         sel = (xp >= ax.get_xlim()[0]) & (xp <= ax.get_xlim()[1])
         fit_y(ax, xp[sel], yp[sel], yp[sel], top=arts, log=log, zero=not log)
-    save_fig(fig, c.out / f"walkthrough/S3d_uq_dist_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S3d_uq_dist_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -1747,11 +1806,12 @@ S5D_EDGES = np.linspace(-8, 8, 81)                          # Re(u Q_opp*) / v2^
 
 def plot_s5d(c, r, t):
     """Step 5, the distribution behind each class point: per jet x = Re(u Q_opp*) / v2^ref of the jet's own 1% bin. The
-    class v2 is the mean of x over the jets of the class (all jets up to 100 GeV here; the nominal in-time value next to it)."""
+    class v2 is the mean of x over the jets of the class (all jets of the stored pT classes that cover the window here; the
+    nominal in-time value of the window next to it)."""
     hep.style.use("ATLAS")
     e0 = c.dist["uq_edges"]
     sq = t["sqrt_ref"][0]
-    o_all = c.sp.v2(MAIN, r, pt_mask(c.thr, 100), CENT10, sel="all")
+    o_all = c.sp.v2(MAIN, r, walk_mask(c), CENT10, sel="all")
     cv, ce = jk(t["cls_v2"])
     fig, axs = plt.subplots(2, 3, figsize=(22, 12), sharex=True, gridspec_kw={"hspace": 0.08, "wspace": 0.2})
     xc = 0.5 * (S5D_EDGES[1:] + S5D_EDGES[:-1])
@@ -1768,7 +1828,7 @@ def plot_s5d(c, r, t):
         ax.axvline(mean, color=JET_COLOR[MAIN], linestyle="--", lw=1.8, label=r"Mean = $v_{2}$")
         ax.set_xlim(-8, 8)
         arts = [dist_text(ax, [rf"$\bf{{{lo}{{-}}{hi}\%}}$: {n:.0f} jets", rf"Mean = {mean:.3f}, RMS = {rms:.2f}",
-                               rf"In time, $\geq {c.thr}$ GeV: {cv[k]:.3f} $\pm$ {ce[k]:.3f}"])]
+                               f"In time, {win_label(*c.win)}: {cv[k]:.3f}" + rf" $\pm$ {ce[k]:.3f}"])]
         if k == 2:
             arts.append(ax.legend(loc="upper right", fontsize=FS_PANEL - 1, frameon=False))
         if k == 5:
@@ -1785,20 +1845,20 @@ def plot_s5d(c, r, t):
     fig.canvas.draw()
     for ax, hx, arts in fits:
         fit_y(ax, np.r_[S5D_EDGES[:-1], S5D_EDGES[1:]], 0, np.r_[hx, hx], top=arts, zero=True)
-    save_fig(fig, c.out / f"walkthrough/S5d_v2_per_jet_{r}_pt{c.thr}.png", c.save_pdf)
+    save_fig(fig, c.out / f"walkthrough/S5d_v2_per_jet_{r}_{c.wtag}.png", c.save_pdf)
     plt.close(fig)
 
 
 def write_walk_csv(c, r, t):
     """Every number of the walk-through: one row per 1% bin, then one per 10% class."""
-    out = c.out / "csv" / f"walkthrough_{r}_pt{c.thr}.csv"
+    out = c.out / "csv" / f"walkthrough_{r}_{c.wtag}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
     cols = ["ref", "sqrt_ref", *[f"{k}_{h}" for h in HEMIS for k in ("num", "v2")], "v2"]
     jke = {k: jk(t[k]) for k in cols}
     cv, ce = jk(t["cls_v2"])
     with out.open("w", newline="") as f:
         wr = csv.writer(f)
-        wr.writerow(["# jet v2{SP} walk-through: " + f"{JET_LABEL[MAIN]}, {r}, pT_calib >= {c.thr} GeV, {SEL_LABEL[c.sel]}; "
+        wr.writerow(["# jet v2{SP} walk-through: " + f"{JET_LABEL[MAIN]}, {r}, {c.win[0]} <= pT_calib < {c.win[1]} GeV, {SEL_LABEL[c.sel]}; "
                      "per 1% bin v2_<half> = num_<half> / sqrt_ref, v2 = jet-weighted mean of the halves; per 10% class "
                      "the jet-weighted mean of the 1% v2; errors: jackknife"])
         wr.writerow(["kind", "cent_lo", "cent_hi", "n_events", "ref", "ref_err", "sqrt_ref", "sqrt_ref_err",
@@ -1845,7 +1905,7 @@ R_CENTRAL = (1, 6)                                         # centrality values o
 
 
 def run_v2(c, ik, it, lo, hi, own=False):
-    """Per run: v2 in the centrality range [lo, hi) for JRUN_KEYS[ik] and THRESHOLDS[it], its naive error and the jets.
+    """Per run: v2 in the centrality range [lo, hi) for JRUN_KEYS[ik] and PT_WINDOWS[it], its naive error and the jets.
     own = False: the reference flow of all runs per 1% bin (as the nominal); True: the run's own reference flow per 1% bin."""
     jr = c.inputs["jrun"]
     s, y2, n, sn = (jr[:, ik, it, k, lo:hi] for k in range(4))
@@ -1874,7 +1934,7 @@ def central_share(c):
 
 
 def plot_r1(c, r):
-    """Per-run v2 (>= 10 GeV, 0-20%) with the reference flow of all runs and the run's own, and the central share per run."""
+    """Per-run v2 (10-15 GeV, the first window, 0-20%) with the reference flow of all runs and the run's own, and the central share per run."""
     hep.style.use("ATLAS")
     runs = np.array(c.runs)
     fig, axs = plt.subplots(3, 1, figsize=(14, 14), sharex=True, gridspec_kw={"hspace": 0.06})
@@ -1896,7 +1956,7 @@ def plot_r1(c, r):
     axs[2].set_ylabel(f"Events at cent. {R_CENTRAL[0]}-{R_CENTRAL[1] - 1}\n/ 0-20%", fontsize=15)
     axs[2].legend(loc="upper right", fontsize=13, frameon=False)
     axs[2].set_xlabel("Run")
-    axs[0].text(0.02, 0.83, jet_line(r, 10) + f", runs with $\\geq {R_MIN_JETS}$ jets\n{c.tline(r)}\nErrors: naive (per jet)",
+    axs[0].text(0.02, 0.83, jet_line(r, *PT_WINDOWS[0]) + f", runs with $\\geq {R_MIN_JETS}$ jets\n{c.tline(r)}\nErrors: naive (per jet)",
                 transform=axs[0].transAxes, va="top", fontsize=13)
     c.header(axs[0], r)
     fig.subplots_adjust(left=0.1, right=0.97, bottom=0.07, top=0.96)
@@ -1908,7 +1968,7 @@ R_BAND = (0.235, 0.275)                                    # "normal band" of th
 
 
 def plot_r2(c, r):
-    """Per-run v2 of the main jets (>= 10 GeV, nominal reference flow): 0-20% against the central share and the run's
+    """Per-run v2 of the main jets (10-15 GeV, the first window, nominal reference flow): 0-20% against the central share and the run's
     reference flow (all runs); 20-40% against the jets per event, and the jets per event vs run (runs in the normal band
     R_BAND)."""
     hep.style.use("ATLAS")
@@ -1925,7 +1985,7 @@ def plot_r2(c, r):
     jpe = div(c.inputs["jrun"][:, ik, 0, 2, 20:40].sum(-1), n_ev[:, 20:40].sum(-1))
     sel = (n >= R_MIN_JETS) & np.isfinite(v)
     sel4 = (n4 >= R_MIN_JETS) & np.isfinite(v4) & band
-    lab = f"{JET_LABEL[MAIN]}, " + jet_line(r, 10).replace("Jets: ", "") + "\n" + c.tline(r)
+    lab = f"{JET_LABEL[MAIN]}, " + jet_line(r, *PT_WINDOWS[0]).replace("Jets: ", "") + "\n" + c.tline(r)
     fig, axs = plt.subplots(2, 2, figsize=(20, 16), gridspec_kw={"wspace": 0.22, "hspace": 0.25})
     panels = ((axs[0, 0], fc, v, sel, f"Events at cent. {R_CENTRAL[0]}-{R_CENTRAL[1] - 1} / 0-20%",
                r"Run $v_{2}\{\mathrm{SP}\}$, 0-20%", "0-20%, all runs"),
@@ -1948,18 +2008,18 @@ def plot_r2(c, r):
 
 
 def plot_r3(c, r):
-    """Per 20% class vs threshold: the jackknife / naive error ratio for the two normalizations, and v2(run norm) /
+    """Per 20% class vs pT window: the jackknife / naive error ratio for the two normalizations, and v2(run norm) /
     v2(nominal) - 1 with the jackknife error of the difference."""
     sp = c.sp
     hep.style.use("ATLAS")
-    t = np.array(THRESHOLDS, dtype=float)
+    t, tw = win_x()
     fig, axs = plt.subplots(2, 3, figsize=(22, 11), sharex=True, gridspec_kw={"hspace": 0.06, "wspace": 0.22})
     for col, cl in enumerate(CENT20):
         for i, j in enumerate((MAIN,)):
             rat = {"global": [], "run": []}
             dv, de = [], []
-            for th in THRESHOLDS:
-                o = {nm: sp.v2(j, r, pt_mask(th), (cl,), norm=nm, sel=c.sel) for nm in ("global", "run")}
+            for lo, hi in PT_WINDOWS:
+                o = {nm: sp.v2(j, r, pt_mask(lo, hi), (cl,), norm=nm, sel=c.sel) for nm in ("global", "run")}
                 for nm in o:
                     rat[nm].append(jk(o[nm]["avg"][:, 0])[1] / o[nm]["naive"][0])
                 vv, ee = jk(div(o["run"]["avg"][:, 0], o["global"]["avg"][:, 0]) - 1)
@@ -1967,13 +2027,14 @@ def plot_r3(c, r):
                 de.append(ee)
             axs[0, col].plot(t, rat["global"], "o-", color=JET_COLOR[j], label=f"{JET_LABEL[j]}: nominal")
             axs[0, col].plot(t, rat["run"], "s--", color=JET_COLOR[j], mfc="white", label=f"{JET_LABEL[j]}: own ref. flow")
-            axs[1, col].errorbar(t, dv, yerr=de, fmt="o", color=JET_COLOR[j], label=JET_LABEL[j])
+            axs[1, col].errorbar(t, dv, yerr=de, xerr=tw, fmt="o", color=JET_COLOR[j], label=JET_LABEL[j])
         axs[0, col].set_yscale("log")
         axs[0, col].axhline(1, color="gray", linestyle=":")
         axs[1, col].axhline(0, color="gray", linestyle=":")
         axs[0, col].text(0.05, 0.94, f"{cl[0]}-{cl[1]}%", transform=axs[0, col].transAxes, fontsize=20, va="top", weight="bold")
-        axs[1, col].set_xlabel(r"Threshold: $p_{T}^{\mathrm{calib}} \geq$ [GeV]")
-        axs[1, col].set_ylim(-0.04, 0.04)
+        axs[1, col].set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
+        axs[1, col].set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
+        axs[1, col].set_ylim(-0.1, 0.1)
     axs[0, 0].set_ylabel("Jackknife / naive error")
     axs[1, 0].set_ylabel(r"$v_{2}$(own ref. flow) / $v_{2}$(nominal) - 1")
     axs[0, 2].legend(loc="upper right", fontsize=12, frameon=False)
@@ -1994,19 +2055,19 @@ def group_sp(c, g):
     return sp
 
 
-R4_THR = (10, 20, 30)
+R4_WIN = ((10, 15), (20, 25), (30, 35))                  # pT windows of R4 and R5
 
 
 def plot_r4(c, r):
-    """v2 of each run group alone (its own sums and reference flow) vs group, per threshold and 20% class: the values whose
+    """v2 of each run group alone (its own sums and reference flow) vs group, per pT window and 20% class: the values whose
     spread sets the jackknife error. Error bars: naive per jet; line and band: full sample and its jackknife error."""
     hep.style.use("ATLAS")
     G = c.G
     gsp = [group_sp(c, g) for g in range(G)]
     x = np.arange(1, G + 1)
-    fig, axs = plt.subplots(len(R4_THR), 3, figsize=(22, 15), sharex=True, gridspec_kw={"hspace": 0.08, "wspace": 0.22})
-    for row, th in enumerate(R4_THR):
-        m = pt_mask(th)
+    fig, axs = plt.subplots(len(R4_WIN), 3, figsize=(22, 15), sharex=True, gridspec_kw={"hspace": 0.08, "wspace": 0.22})
+    for row, win in enumerate(R4_WIN):
+        m = pt_mask(*win)
         full = c.sp.v2(MAIN, r, m, CENT20, sel=c.sel)
         fv, fe = jk(full["avg"])
         for col, cl in enumerate(CENT20):
@@ -2022,7 +2083,7 @@ def plot_r4(c, r):
             chi = (((v[ok] - mu) / e[ok]) ** 2).sum() / max(ok.sum() - 1, 1)
             rms = np.std(v[ok])
             naive_full = full["naive"][col]
-            ax.text(0.03, 0.95, rf"$p_{{T}}^{{\mathrm{{calib}}}} \geq {th}$ GeV, {cl[0]}-{cl[1]}%" + "\n"
+            ax.text(0.03, 0.95, f"{win_label(*win)}, {cl[0]}-{cl[1]}%" + "\n"
                     + rf"$\chi^{{2}}$/ndf = {chi:.1f}" + "\n"
                     + rf"RMS / $\sqrt{{G}}$ = {rms / np.sqrt(ok.sum()):.2g}, jackknife = {fe[col]:.2g}, naive = {naive_full:.2g}",
                     transform=ax.transAxes, va="top", fontsize=13)
@@ -2045,13 +2106,13 @@ def plot_r4(c, r):
 
 
 def plot_r5(c, r):
-    """The G leave-one-out values that enter the jackknife formula, per threshold and 20% class."""
+    """The G leave-one-out values that enter the jackknife formula, per pT window and 20% class."""
     hep.style.use("ATLAS")
-    fig, axs = plt.subplots(len(R4_THR), 3, figsize=(22, 12), gridspec_kw={"hspace": 0.45, "wspace": 0.22})
+    fig, axs = plt.subplots(len(R4_WIN), 3, figsize=(22, 12), gridspec_kw={"hspace": 0.45, "wspace": 0.22})
     G = c.G
     rng = np.random.default_rng(1)
-    for row, th in enumerate(R4_THR):
-        rows = c.sp.v2(MAIN, r, pt_mask(th), CENT20, sel=c.sel)["avg"]            # (G+1, 3)
+    for row, win in enumerate(R4_WIN):
+        rows = c.sp.v2(MAIN, r, pt_mask(*win), CENT20, sel=c.sel)["avg"]            # (G+1, 3)
         fv, fe = jk(rows)
         for col, cl in enumerate(CENT20):
             ax = axs[row, col]
@@ -2064,7 +2125,7 @@ def plot_r5(c, r):
             ax.set_yticks([])
             half = max(np.abs(loo - fv[col]).max(), fe[col]) * 1.3
             ax.set_xlim(fv[col] - half, fv[col] + half)
-            ax.text(0.02, 0.95, rf"$p_{{T}}^{{\mathrm{{calib}}}} \geq {th}$ GeV, {cl[0]}-{cl[1]}%", transform=ax.transAxes,
+            ax.text(0.02, 0.95, f"{win_label(*win)}, {cl[0]}-{cl[1]}%", transform=ax.transAxes,
                     va="top", fontsize=14)
             ax.text(0.98, 0.95, rf"RMS of $v_{{(-g)}}$ = {np.std(loo):.2g}" + "\n"
                     + rf"$\sqrt{{G-1}}$ RMS = {np.sqrt(G - 1) * np.std(loo):.2g}, jackknife = {fe[col]:.2g}",
@@ -2274,10 +2335,10 @@ def sel_style(sel):
 
 
 def plot_t1(c, r):
-    """v2 vs centrality at the threshold, all and in-time jets, and in time - all."""
+    """v2 vs centrality in the pT window, all and in-time jets, and in time - all."""
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     fig, ax, axr = ratio_fig()
     j = MAIN
     rows = {}
@@ -2290,68 +2351,73 @@ def plot_t1(c, r):
     points(axr, CENT10, v, e, color="black", xerr=True)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     headroom(ax, 2.0, bottom=0)
-    info(ax, [f"Timing cut, R = {RADII[r]['r']:g}", JET_LABEL[j], *EVENT_LINES, jet_line(r, c.thr), c.tline(r, "tw"),
+    info(ax, [f"Timing cut, R = {RADII[r]['r']:g}", JET_LABEL[j], *EVENT_LINES, jet_line(r, *c.win), c.tline(r, "tw"),
               SP_LINE, c.jk_line], fs=13)
     ax.legend(loc="upper right", fontsize=12, frameon=False)
     c.header(ax, r)
     axr.set_ylabel("In time - all", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"timing_cut/T1_{r}_pt{c.thr}.png")
+    c.save(fig, f"timing_cut/T1_{r}_{c.wtag}.png")
 
 
-def thr_rows(c, j, r, cl, sel):
-    """v2 rows (jackknife samples, thresholds) of jet type j in the 20% class cl."""
-    return np.stack([c.sp.v2(j, r, pt_mask(th), (cl,), sel=sel)["avg"][:, 0] for th in THRESHOLDS], axis=-1)
+def win_rows(c, j, r, cl, sel):
+    """v2 rows (jackknife samples, pT windows) of jet type j in the 20% class cl."""
+    return np.stack([c.sp.v2(j, r, pt_mask(lo, hi), (cl,), sel=sel)["avg"][:, 0] for lo, hi in PT_WINDOWS], axis=-1)
 
 
 def plot_t2(c, r):
-    """Per 20% class: v2 vs threshold for all and in-time jets, and in time - all."""
+    """Per 20% class: v2 vs pT window for all and in-time jets, and in time - all."""
     hep.style.use("ATLAS")
-    t = np.array(THRESHOLDS, dtype=float)
+    t, tw = win_x()
     j = MAIN
-    fig, axs = plt.subplots(2, 3, figsize=(22, 12), sharex=True, gridspec_kw={"hspace": 0.06, "wspace": 0.22})
+    fig, axs = plt.subplots(2, 3, figsize=(26, 12), sharex=True, gridspec_kw={"hspace": 0.06, "wspace": 0.22})
     for col, cl in enumerate(CENT20):
         rows = {}
         for k, sel in enumerate(SELS):
-            rows[sel] = thr_rows(c, j, r, cl, sel)
+            rows[sel] = win_rows(c, j, r, cl, sel)
             v, e = jk(rows[sel])
-            axs[0, col].errorbar(t + (k - 0.5) * 0.3, v, yerr=e, color=JET_COLOR[j], markersize=7, label=SEL_LABEL[sel],
-                                 **sel_style(sel))
+            axs[0, col].errorbar(t + (k - 0.5) * 0.6, v, yerr=e, xerr=tw if k == 0 else None, color=JET_COLOR[j],
+                                 markersize=7, label=SEL_LABEL[sel], fmt="o" if sel == "all" else "s", mfc=sel_style(sel)["mfc"])
         v, e = jk(rows["tw"] - rows["all"])
-        axs[1, col].errorbar(t, v, yerr=e, color="black", markersize=7, fmt="o")
+        axs[1, col].errorbar(t, v, yerr=e, xerr=tw, color="black", markersize=7, fmt="o")
+        tight_ylim(axs[0, col], top=0.25)
         axs[0, col].text(0.05, 0.94, f"{cl[0]}-{cl[1]}%", transform=axs[0, col].transAxes, fontsize=20, va="top", weight="bold")
         for a in axs[:, col]:
             a.axhline(0, color="gray", linestyle=":")
-        axs[1, col].set_xlabel(r"Threshold: $p_{T}^{\mathrm{calib}} \geq$ [GeV]")
+        axs[1, col].set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
+        axs[1, col].set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
     axs[0, 0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     axs[1, 0].set_ylabel("In time - all")
     axs[0, 2].legend(loc="upper right", fontsize=13, frameon=False)
-    axs[1, 1].text(0.96, 0.04, "\n".join([JET_LABEL[j], *EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$",
+    fig.text(0.835, 0.08, "\n".join([JET_LABEL[j], *EVENT_LINES, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$",
                                           c.tline(r, "tw"), c.jk_line]),
-                   transform=axs[1, 1].transAxes, fontsize=11, va="bottom", ha="right")
+                   fontsize=12, va="bottom", ha="left")                # right-side column: no data under it
     c.header(axs[0, 2], r)
-    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.08, top=0.95)
+    fig.subplots_adjust(left=0.06, right=0.82, bottom=0.08, top=0.95)
     save_fig(fig, c.out / f"timing_cut/T2_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
 def plot_x1(c, r):
-    """The one flow vs no-flow comparison: per 20% class, v2 vs threshold of both jet types, and flow - no flow."""
+    """The one flow vs no-flow comparison: per 20% class, v2 vs pT window of both jet types, and flow - no flow."""
     hep.style.use("ATLAS")
-    t = np.array(THRESHOLDS, dtype=float)
+    t, tw = win_x()
     fig, axs = plt.subplots(2, 3, figsize=(22, 12), sharex=True, gridspec_kw={"hspace": 0.06, "wspace": 0.22})
     for col, cl in enumerate(CENT20):
         rows = {}
         for i, j in enumerate(JETS):
-            rows[j] = thr_rows(c, j, r, cl, c.sel)
+            rows[j] = win_rows(c, j, r, cl, c.sel)
             v, e = jk(rows[j])
-            axs[0, col].errorbar(t + (i - 0.5) * 0.3, v, yerr=e, color=JET_COLOR[j], markersize=7, fmt="o-", label=JET_LABEL[j])
+            axs[0, col].errorbar(t + (i - 0.5) * 0.6, v, yerr=e, xerr=tw if i == 0 else None, color=JET_COLOR[j],
+                                 markersize=7, fmt="o" if i == 0 else "s", label=JET_LABEL[j])
         v, e = jk(rows["iter"] - rows["iternf"])
-        axs[1, col].errorbar(t, v, yerr=e, color="black", markersize=7, fmt="o-")
+        axs[1, col].errorbar(t, v, yerr=e, xerr=tw, color="black", markersize=7, fmt="o")
+        tight_ylim(axs[0, col], top=0.25)
         axs[0, col].text(0.05, 0.94, f"{cl[0]}-{cl[1]}%", transform=axs[0, col].transAxes, fontsize=20, va="top", weight="bold")
         for a in axs[:, col]:
             a.axhline(0, color="gray", linestyle=":")
-        axs[1, col].set_xlabel(r"Threshold: $p_{T}^{\mathrm{calib}} \geq$ [GeV]")
+        axs[1, col].set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
+        axs[1, col].set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
     axs[0, 0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     axs[1, 0].set_ylabel("Flow - no flow")
     axs[0, 0].legend(loc="upper right", fontsize=13, frameon=False)
@@ -2364,19 +2430,17 @@ def plot_x1(c, r):
 
 
 def kept_by_bin(c, j, r, cl, v2cut=False):
-    """(in-time jets, all jets) per PT_BINS in the centrality range cl."""
+    """(in-time jets, all jets) per PT_QA bin in the centrality range cl."""
     a = jet_counts(c, j, r, "all", v2cut)[cl[0]:cl[1]].sum(0)
     k = jet_counts(c, j, r, "tw", v2cut)[cl[0]:cl[1]].sum(0)
-    return (np.array([k[pt_mask(lo, hi)].sum() for lo, hi in PT_BINS]),
-            np.array([a[pt_mask(lo, hi)].sum() for lo, hi in PT_BINS]))
+    return (np.array([k[pt_mask(lo, hi)].sum() for lo, hi in PT_QA]),
+            np.array([a[pt_mask(lo, hi)].sum() for lo, hi in PT_QA]))
 
 
 def plot_t3(c, r):
     """In-time fraction of the jets vs pT_calib per 20% class, selected events and calo v2 cut events."""
     hep.style.use("ATLAS")
-    lo_e = np.array([b[0] for b in PT_BINS], dtype=float)
-    hi_e = np.array([min(b[1], 130) for b in PT_BINS], dtype=float)
-    x, xw = 0.5 * (lo_e + hi_e), 0.5 * (hi_e - lo_e)
+    x, xw = win_x(PT_QA)
     fig, axs = plt.subplots(1, 3, figsize=(22, 8), sharey=True, gridspec_kw={"wspace": 0.05})
     j = MAIN
     for ax, cl in zip(axs, CENT20):
@@ -2573,16 +2637,17 @@ def plot_w2(c, r):
 
 
 def cut_jets(c, j, r, cl, sel):
-    """(jets of the cut events, jets of the selected events) at pT_calib >= each threshold, centrality range cl."""
+    """(jets of the cut events, jets of the selected events) per pT window, centrality range cl."""
     a = jet_counts(c, j, r, sel, True)[cl[0]:cl[1]].sum(0)
     b = jet_counts(c, j, r, sel)[cl[0]:cl[1]].sum(0)
-    return np.array([a[PT_LO >= t].sum() for t in THRESHOLDS]), np.array([b[PT_LO >= t].sum() for t in THRESHOLDS])
+    return (np.array([a[pt_mask(lo, hi)].sum() for lo, hi in PT_WINDOWS]),
+            np.array([b[pt_mask(lo, hi)].sum() for lo, hi in PT_WINDOWS]))
 
 
 def plot_w3(c, r):
-    """Per 20% class: the jets of the calo v2 cut events / the jets of all events (before the cut) vs threshold."""
+    """Per 20% class: the jets of the calo v2 cut events / the jets of all events (before the cut) vs pT window."""
     hep.style.use("ATLAS")
-    t = np.array(THRESHOLDS, dtype=float)
+    t, tw = win_x()
     fig, axs = plt.subplots(1, 3, figsize=(22, 8), sharey=True, gridspec_kw={"wspace": 0.05})
     j = MAIN
     for ax, cl in zip(axs, CENT20):
@@ -2590,10 +2655,11 @@ def plot_w3(c, r):
         n = a + b
         ok = (n > 0) & (a > 0)
         if ok.any():
-            ax.errorbar(t[ok], a[ok] / n[ok], yerr=binom_err(a[ok], n[ok]), color=JET_COLOR[j], markersize=7, fmt="o-")
+            ax.errorbar(t[ok], a[ok] / n[ok], yerr=binom_err(a[ok], n[ok]), xerr=tw[ok], color=JET_COLOR[j], markersize=7,
+                        fmt="o")
         ax.set_yscale("log")
-        ax.set_xlim(THRESHOLDS[0] - 2, THRESHOLDS[-1] + 2)
-        ax.set_xlabel(r"Threshold: $p_{T}^{\mathrm{calib}} \geq$ [GeV]")
+        ax.set_xlim(PT_WINDOWS[0][0], PT_WINDOWS[-1][1])
+        ax.set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
         ax.text(0.05, 0.96, f"{cl[0]}-{cl[1]}%", transform=ax.transAxes, fontsize=20, va="top", weight="bold")
     axs[0].set_ylabel("Jets of the cut events / all jets")
     axs[0].set_ylim(1e-8, 1e2)
@@ -2606,10 +2672,10 @@ def plot_w3(c, r):
 
 
 def plot_w4(c, r):
-    """v2 vs centrality at the threshold without (nominal) and with the calo v2 cut events, and with - without."""
+    """v2 vs centrality in the pT window without (nominal) and with the calo v2 cut events, and with - without."""
     sp = c.sp
     hep.style.use("ATLAS")
-    m = pt_mask(c.thr)
+    m = c.wmask
     fig, ax, axr = ratio_fig()
     j = MAIN
     a = sp.v2(j, r, m, CENT10, sel=c.sel)["avg"]
@@ -2621,13 +2687,13 @@ def plot_w4(c, r):
     points(axr, CENT10, v, e, color="black", xerr=True)
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     headroom(ax, 2.0, bottom=0)
-    info(ax, [f"Calo v2 cut events, R = {RADII[r]['r']:g}", JET_LABEL[j], *EVENT_LINES, jet_line(r, c.thr), c.tline(r),
+    info(ax, [f"Calo v2 cut events, R = {RADII[r]['r']:g}", JET_LABEL[j], *EVENT_LINES, jet_line(r, *c.win), c.tline(r),
               SP_LINE, c.jk_line], fs=13)
     ax.legend(loc="upper right", fontsize=12, frameon=False)
     c.header(ax, r)
     axr.set_ylabel("With - without", fontsize=15)
     finish_cent(ax, axr)
-    c.save(fig, f"calo_v2_cut/W4_{r}_pt{c.thr}.png")
+    c.save(fig, f"calo_v2_cut/W4_{r}_{c.wtag}.png")
 
 
 def write_qa_csvs(c):
@@ -2643,19 +2709,19 @@ def write_qa_csvs(c):
                 for v2c in (False, True):
                     for cl in classes:
                         k, n = kept_by_bin(c, j, r, cl, v2c)
-                        for (lo, hi), kk, nn in zip(PT_BINS, k, n):
+                        for (lo, hi), kk, nn in zip(PT_QA, k, n):
                             wr.writerow([j, r, "v2cut" if v2c else "selected", cl[0], cl[1], lo, hi, f"{nn:.0f}", f"{kk:.0f}",
                                          f"{kk / nn:.4f}" if nn else ""])
     with (out / "calo_v2_cut_jets.csv").open("w", newline="") as f:
         wr = csv.writer(f)
-        wr.writerow(["jet", "radius", "jets", "cent_lo", "cent_hi", "pt_min", "n_selected_events", "n_cut_events", "cut_frac"])
+        wr.writerow(["jet", "radius", "jets", "cent_lo", "cent_hi", "pt_lo", "pt_hi", "n_selected_events", "n_cut_events", "cut_frac"])
         for j in JETS:
             for r in RADII:
                 for sel in SELS:
                     for cl in classes:
                         a, b = cut_jets(c, j, r, cl, sel)
-                        for t, aa, bb in zip(THRESHOLDS, a, b):
-                            wr.writerow([j, r, sel, cl[0], cl[1], t, f"{bb:.0f}", f"{aa:.0f}", f"{aa / (aa + bb):.4g}" if aa + bb else ""])
+                        for (lo, hi), aa, bb in zip(PT_WINDOWS, a, b):
+                            wr.writerow([j, r, sel, cl[0], cl[1], lo, hi, f"{bb:.0f}", f"{aa:.0f}", f"{aa / (aa + bb):.4g}" if aa + bb else ""])
     print(f"Saved: {out / 'timing_kept.csv'}, {out / 'calo_v2_cut_jets.csv'}")
 
 
@@ -2666,7 +2732,6 @@ def write_csvs(c):
     sp, out = c.sp, c.out / "csv"
     out.mkdir(parents=True, exist_ok=True)
     rows = []
-    sels = [("threshold", t, np.inf) for t in THRESHOLDS] + [("bin", lo, hi) for lo, hi in PT_BINS]
     # (level, pairing, flow-failure events, calo v2 cut events, reference-flow normalization) per jet selection
     variants = {"all": [(lv, "opp", False, False, "global") for lv in LEVELS]
                 + [("flat", "same", False, False, "global"), ("flat", "opp", False, False, "run"), ("flat", "opp", False, True, "global")],
@@ -2675,7 +2740,7 @@ def write_csvs(c):
                        ("flat", "opp", False, True, "global")]}
     for j in JETS:
         for r in RADII:
-            for kind, lo, hi in sels:
+            for lo, hi in PT_WINDOWS:
                 m = pt_mask(lo, hi)
                 for classes, cname in ((CENT10, "10"), (CENT20, "20"), (((0, 60),), "60")):
                     for jsel in SELS:
@@ -2687,7 +2752,7 @@ def write_csvs(c):
                             res = {k: jk(o[k]) for k in ("avg", "etapos", "etaneg", "sf")}
                             for ic, cl in enumerate(classes):
                                 row = {"jet": j, "radius": r, "jets": jsel, "level": lv, "pairing": pair, "with_ffail": int(ffl),
-                                       "with_v2cut": int(v2c), "ref_norm": nrm, "pt_kind": kind, "pt_lo": lo, "pt_hi": hi,
+                                       "with_v2cut": int(v2c), "ref_norm": nrm, "pt_lo": lo, "pt_hi": hi,
                                        "class_width": cname, "cent_lo": cl[0], "cent_hi": cl[1], "n_jets": f"{o['n'][ic]:.0f}"}
                                 for k, nm in (("avg", "v2"), ("etapos", "v2_etapos"), ("etaneg", "v2_etaneg"), ("sf", "v2_sf")):
                                     row[nm], row[f"{nm}_err"] = f"{res[k][0][ic]:.6g}", f"{res[k][1][ic]:.3g}"
@@ -2734,9 +2799,9 @@ def write_csvs(c):
         wr = csv.writer(f)
         wr.writerow(["run", "group", "lumi_ub", "f4a_cent_events", *labels, "ffail_events", "calo_v2_cut_events", "qsqn_re_0_60",
                      "phase_0_60", "qs2_over_qn2", "central_share_1_5_of_0_20",
-                     *[f"v2_{j}_{r}_ge10_0_20_{nm}" for j, r in JRUN_KEYS for nm in ("nominal", "runres")],
-                     *[f"iternf_{r}_jets_ge{t}" for r in RADII for t in THRESHOLDS],
-                     *[f"iternf_{r}_ffail_jets_ge{t}" for r in RADII for t in THRESHOLDS]])
+                     *[f"v2_{j}_{r}_{win_tag(*PT_WINDOWS[0])}_0_20_{nm}" for j, r in JRUN_KEYS for nm in ("nominal", "runres")],
+                     *[f"iternf_{r}_jets_{win_tag(lo, hi)}" for r in RADII for lo, hi in PT_WINDOWS],
+                     *[f"iternf_{r}_ffail_jets_{win_tag(lo, hi)}" for r in RADII for lo, hi in PT_WINDOWS]])
         for i, run in enumerate(c.runs):
             wr.writerow([run, c.inputs["groups"][i], f"{pr['lumi'][i]:.6g}", f"{pr['f4a_cent'][i]:.0f}",
                          *[f"{x:.0f}" for x in pr["hevent"][i]], f"{pr['ffail'][i].sum():.0f}", f"{pr['v2cut'][i].sum():.0f}",
@@ -2744,8 +2809,8 @@ def write_csvs(c):
                          f"{np.arctan2(ev[i, EV['pQSQN_im'], SY].sum(), ev[i, EV['pQSQN_re'], SY].sum()):.4g}",
                          f"{div(run_means(ev[i:i + 1], EV['pQS2']), run_means(ev[i:i + 1], EV['pQN2']))[0]:.4g}",
                          f"{fc[i]:.4f}", *[f"{rv[(k, own)][i]:.4g}" for k in JRUN_KEYS for own in (False, True)],
-                         *[f"{c.inputs['jthr'][r][i, 0, k]:.0f}" for r in RADII for k in range(len(THRESHOLDS))],
-                         *[f"{c.inputs['jthr'][r][i, 1, k]:.0f}" for r in RADII for k in range(len(THRESHOLDS))]])
+                         *[f"{c.inputs['jthr'][r][i, 0, k]:.0f}" for r in RADII for k in range(len(PT_WINDOWS))],
+                         *[f"{c.inputs['jthr'][r][i, 1, k]:.0f}" for r in RADII for k in range(len(PT_WINDOWS))]])
     print(f"Saved: {out / 'runs.csv'}")
 
 
@@ -2789,8 +2854,9 @@ def main():
     parser.add_argument("-w", "--timing-window-file", type=Path, default=DEFAULT_WINDOW_FILE,
                         help="Timing window CSV of the production, for the labels only (default: %(default)s)")
     parser.add_argument("--runs", nargs="*", type=int, help="Specific run number(s) (default: all runs in the list)")
-    parser.add_argument("-t", "--threshold", type=int, default=30, choices=THRESHOLDS,
-                        help="pT_calib threshold of the single-threshold plots [GeV] (default: %(default)s)")
+    parser.add_argument("-b", "--pt-window", type=int, default=30, choices=[lo for lo, _ in PT_WINDOWS],
+                        help="Low edge of the pT_calib window of the single-window plots [GeV]; the windows are "
+                        + ", ".join(f"{lo}-{hi}" for lo, hi in PT_WINDOWS) + " (default: %(default)s)")
     parser.add_argument("-g", "--groups", type=int, default=20, help="Jackknife run groups (default: %(default)s)")
     parser.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel workers (default: %(default)s)")
     parser.add_argument("--save-pdf", action="store_true", help="Save PDF versions in addition to PNG")
@@ -2834,7 +2900,7 @@ def main():
     windows = read_windows(args.timing_window_file)
     if not windows:
         print(f"Warning: no single timing windows in {args.timing_window_file}: the in-time labels have no values")
-    c = Ctx(SP(inputs), inputs, lumi, args.output_dir, args.threshold, args.save_pdf, windows)
+    c = Ctx(SP(inputs), inputs, lumi, args.output_dir, (args.pt_window, dict(PT_WINDOWS)[args.pt_window]), args.save_pdf, windows)
     c.dist = load_walk_dists(tasks, args.jobs, None if cache_path is None else cache_path.parent, args.refresh_cache)
     timer("walk-through distributions")
     plot_q1(c)
@@ -2859,7 +2925,7 @@ def main():
     for r in RADII:
         plot_v1(c, r)
         plot_v1_eta(c, r)
-        plot_v2_thresholds(c, r)
+        plot_v2_windows(c, r)
         plot_v3(c, r)
         plot_v4(c, r)
         plot_n1(c, r)
