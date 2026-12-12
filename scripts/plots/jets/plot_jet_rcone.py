@@ -50,6 +50,26 @@ Outputs, under --output-dir:
   csv/cone_jet_ratio.csv            cones, mirrored cones, jets and both ratios per 1 GeV bin (radius, raw /
                                     calibrated pT, 20% class)
   csv/cone_stats.csv                cone statistics per radius and 10% / 20% class
+
+Cones vs the event plane (tasks/jet-v2-bias.md, Step 1): Delta phi = |phi_cone - Psi_2| folded into [0, pi/2], Psi_2 of
+the sEPD North+South (the plane of the flow subtraction), South and North. The modulation a of the mean cone pT,
+<pT> = c + 2 a cos 2 Delta phi (least squares over the Delta phi bins, per 1% bin), is diluted by the event-plane
+resolution R = <cos 2(Psi_2 - Psi_RP)>: a_true = a / R per 1% bin. R from <cos 2(Psi_S - Psi_N)> of the event QA
+(5% bins, --ep-qa-list): R_S = R_N = sqrt(<cos>), R_NS = R(sqrt(2) chi_sub) (Ollitrault, k = 1). Cross-check without the
+chi extrapolation: the unsubtracted cones see the same a_true in the three planes, so R_NS = a_NS / sqrt(a_S a_N / <cos>).
+The energy-scale bias of real jets in a calibrated window is a_true <n(x) / x>, x the raw pT of the window's jets
+(P(raw | calib) of the jets) and n(x) = -dln N / dln x the local slope of the in-time raw jet spectrum. Fakes: the v2 of
+the mirrored negative cone side (UE fluctuations only) per raw bin, plus the shift term -2 a_true s(x) (s = dln m / dx of
+the mirrored spectrum; assumes a symmetric UE distribution), mapped to calibrated pT, times f = mirrored cones x N_ind /
+jets. Outputs:
+  event_plane/E1_cone_vs_psi_<r>.png      <cone pT> - c vs Delta phi per 20% class, with and without the subtraction
+  event_plane/E2_modulation.png           a_true vs centrality (both radii, three planes) and the leftover fraction
+  event_plane/E3_resolution.png           <cos 2(Psi_S - Psi_N)>, R_NS and R_S/R_N, from the event QA and from the cones
+  event_plane/E4_tail_v2_<r>.png          v2 of the cone and mirrored-cone yields vs raw pT per 20% class
+  event_plane/E5_bias_prediction_<r>.png  in-time jet v2 vs calibrated pT window with the predicted bias terms
+  event_plane/E6_noflow_gap.png           v2 with minus without the flow subtraction: measured and predicted
+  csv/cone_ep_modulation.csv              a (measured plane) and a_true per radius, plane, cone type and class
+  csv/v2_bias_prediction.csv              the E5 / E6 numbers per radius, class and window
 """
 
 import argparse
@@ -63,6 +83,8 @@ import sys
 
 import numpy as np
 import uproot
+from scipy.optimize import brentq
+from scipy.special import i0e, i1e
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -75,7 +97,7 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 2                                          # 2: no pDetaAcc (geometric N_ind)
+CACHE_VERSION = 3                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2
 
 N_CENT = 60                                                # 1% bins, 0-60%
 CENT10 = tuple((c, c + 10) for c in range(0, 60, 10))      # cone_stats.csv only
@@ -92,6 +114,11 @@ RATIO_CALIB_MAX = 50                                       # ... of the calibrat
 COMPLETE_Q = 0.999                                         # quantile of the raw pT in the lowest calibrated bin
 CONE_COLOR = "#e41a1c"
 MIRROR_COLOR = "#2166ac"
+PLANES = ("NS", "S", "N")                                  # sEPD planes of the cone vs Psi_2 hists
+PLANE_LABEL = {"NS": "North+South", "S": "South", "N": "North"}
+V2_WINDOWS = ((15, 20), (20, 25), (25, 30), (30, 35), (35, 40), (40, 50))   # calibrated windows of the jet v2 (E5, E6)
+TAIL_RAW = (2, 30)                                         # raw pT range of the tail v2 (E4) [GeV]
+TAIL_MIN = 2000                                            # tail v2: 1 GeV raw bins with fewer cones not used
 
 EVENT_LINES = [r"$|z| < 10$ cm & MB, Good Calo-Cent", r"Calibrated sEPD $Q$, no flow failure, $|v_{2}^{\mathrm{calo}}| < 0.48$"]
 SUB_LINE = "Iterative UE subtraction with flow modulation"
@@ -107,20 +134,35 @@ def prof_sums(h):
             np.asarray(h.member("fBinEntries"), dtype=np.float64))
 
 
+def prof2_sums(h):
+    """(Sum w y, Sum w y^2, Sum w) per bin of a TProfile2D, as (3, x bins, y bins) without flow."""
+    nx, ny = h.member("fXaxis").member("fNbins"), h.member("fYaxis").member("fNbins")
+    (arr,) = h.base(uproot.models.TArray.Model_TArray)
+    return np.stack([np.asarray(a, dtype=np.float64).reshape(ny + 2, nx + 2).T[1:-1, 1:-1]
+                     for a in (arr, h.member("fSumw2"), h.member("fBinEntries"))])
+
+
 def vals(f, name):
     """values(flow=True) of a TH1 / TH2, as float64."""
     return f[name].values(flow=True).astype(np.float64)
 
 
-def read_layout(path):
+def read_layout(path, ep_qa=None):
     with uproot.open(path) as f:
         h = f["h2ConeSubPtCent_r02"]
         m = f["h2JetCalibRawPt_r02_cent0_20"]
         e = f["h2ConeEtaPhi_r02"]
-        return {"pt_edges": h.axis(1).edges(), "unsub_edges": f["h2ConeUnsubPtCent_r02"].axis(1).edges(),
-                "calib_edges": m.axis(0).edges(), "raw_map_edges": m.axis(1).edges(),
-                "eta_edges": e.axis(0).edges(), "phi_edges": e.axis(1).edges(),
-                "hevent_labels": list(f["hEvent"].axis().labels())}
+        lay = {"pt_edges": h.axis(1).edges(), "unsub_edges": f["h2ConeUnsubPtCent_r02"].axis(1).edges(),
+               "calib_edges": m.axis(0).edges(), "raw_map_edges": m.axis(1).edges(),
+               "eta_edges": e.axis(0).edges(), "phi_edges": e.axis(1).edges(),
+               "dphi_edges": f["p2ConeSubPtDphi_r02_NS"].axis(1).edges(),
+               "dphi_pt_edges": f["h2ConeSubPtDphi_r02_cent0_10"].axis(1).edges(),
+               "hevent_labels": list(f["hEvent"].axis().labels())}
+    lay["res_edges"] = None
+    if ep_qa is not None:
+        with uproot.open(ep_qa) as g:
+            lay["res_edges"] = g["pCos2DeltaPsi2_Cent"].axis().edges()
+    return lay
 
 
 # summed over runs (the big arrays); per cent bin the TH2 x flow bins are dropped ([1:-1]), the pT flow bins kept
@@ -128,7 +170,7 @@ SUM_KEYS = ("cent", "cent_v2cut", "ffail", "hevent", "epstatus")
 
 
 def load_run(task):
-    run, path, f4a = task
+    run, path, f4a, ep_qa = task
     d = {}
     try:
         with uproot.open(path) as f:
@@ -148,6 +190,16 @@ def load_run(task):
                 d[f"outrange_{r}"] = f[f"hConeOutOfRangeCent_{r}"].values().astype(np.float64)
                 d[f"etaphi_{r}"] = f[f"h2ConeEtaPhi_{r}"].values().astype(np.float64)
                 d[f"map_{r}"] = np.stack([vals(f, f"h2JetCalibRawPt_{r}_cent{lo}_{hi}") for lo, hi in CENT20])
+                for pl in PLANES:
+                    d[f"psub_{r}_{pl}"] = prof2_sums(f[f"p2ConeSubPtDphi_{r}_{pl}"])         # (3, 60 cent, dphi)
+                    d[f"punsub_{r}_{pl}"] = prof2_sums(f[f"p2ConeUnsubPtDphi_{r}_{pl}"])
+                d[f"h2dphi_{r}"] = np.stack([vals(f, f"h2ConeSubPtDphi_{r}_cent{lo}_{hi}")[1:-1] for lo, hi in CENT10])
+            d["psibad"] = f["hPsiNSBadCent"].values().astype(np.float64)
+        if ep_qa is not None and ep_qa.exists():
+            with uproot.open(ep_qa) as g:
+                sw, sw2, n = prof_sums(g["pCos2DeltaPsi2_Cent"])
+                d["res_cos"] = np.stack([sw[1:-1], sw2[1:-1], n[1:-1]])                    # (3, 5% bins)
+                d["res_runs"] = np.ones(1)
         d["f4a_cent"], d["lumi"] = np.nan, np.nan
         if f4a is not None and f4a.exists():
             with uproot.open(f4a) as g:
@@ -178,8 +230,8 @@ def run_summary(d, centers):
 
 def cache_key(tasks):
     h = hashlib.sha1(f"v{CACHE_VERSION}".encode())
-    for run, p, f4a in tasks:
-        for q in (p, f4a):
+    for run, *paths in tasks:
+        for q in paths:
             if q is not None and q.exists():
                 st = q.stat()
                 h.update(f"{run}:{q}:{st.st_size}:{st.st_mtime_ns}".encode())
@@ -187,7 +239,7 @@ def cache_key(tasks):
 
 
 def load_inputs(tasks, n_jobs):
-    layout = read_layout(tasks[0][1])
+    layout = read_layout(tasks[0][1], next((t[3] for t in tasks if t[3] is not None and t[3].exists()), None))
     pt_edges = layout["pt_edges"]
     centers = 0.5 * (pt_edges[1:] + pt_edges[:-1])
     tot, per_run, runs = {}, [], []
@@ -767,6 +819,568 @@ def plot_r1(c):
     c.save(fig, "runs/R1_runs.png", adjust=False)
 
 
+# Cones vs the event plane (tasks/jet-v2-bias.md, Step 1)
+# ---------------------------------------------------------------------------------------------------------------------
+
+def res_k1(chi):
+    """Event-plane resolution <cos 2(Psi_2 - Psi_RP)> vs chi (Ollitrault, k = 1)."""
+    x = chi ** 2 / 2
+    return np.sqrt(np.pi) / 2 * chi * (i0e(x) + i1e(x))
+
+
+def chi_of(res):
+    return brentq(lambda c: res_k1(c) - res, 0.0, 20.0) if 0 < res < res_k1(20.0) else np.nan
+
+
+def lsq(y, err, X):
+    """Weighted least squares y = X p over the finite points with err > 0: (p, cov, chi2, ndf)."""
+    ok = np.isfinite(y) & np.isfinite(err) & (err > 0)
+    npar = X.shape[1]
+    if ok.sum() <= npar:
+        return np.full(npar, np.nan), np.full((npar, npar), np.nan), np.nan, 0
+    Xo, w = X[ok], 1 / err[ok] ** 2
+    cov = np.linalg.inv(Xo.T @ (w[:, None] * Xo))
+    p = cov @ Xo.T @ (w * y[ok])
+    return p, cov, float((w * (y[ok] - Xo @ p) ** 2).sum()), int(ok.sum() - npar)
+
+
+def ratio_err(p, cov):
+    """B / A and its error for p = (A, B)."""
+    v = p[1] / p[0]
+    J = np.array([-p[1] / p[0] ** 2, 1 / p[0]])
+    return v, float(np.sqrt(J @ cov @ J))
+
+
+class EPMod:
+    """The cone pT vs Delta phi = |phi_cone - Psi_2|: the modulation a of the mean (per 1% bin and plane), the
+    event-plane resolution, the v2 of the cone yields per raw bin, and the predicted bias of the in-time jet v2."""
+
+    def __init__(self, inputs, fk):
+        self.t, self.fk = inputs["tot"], fk
+        lay = inputs["layout"]
+        e = lay["dphi_edges"]
+        self.dphi_edges = e
+        self.c2 = (np.sin(2 * e[1:]) - np.sin(2 * e[:-1])) / (2 * np.diff(e))      # bin average of cos 2 Delta phi
+        self.X = np.stack([np.ones_like(self.c2), 2 * self.c2], 1)
+        if not np.allclose(lay["dphi_pt_edges"], fk.edges):
+            sys.exit("h2ConeSubPtDphi and h2ConeSubPtCent have different pT axes")
+        if "res_cos" not in self.t:
+            sys.exit("No pCos2DeltaPsi2_Cent found in the event QA list (--ep-qa-list): no resolution")
+        self.res_edges = lay["res_edges"]
+        sy, sy2, n = self.t["res_cos"]
+        self.cos5 = div(sy, n)
+        self.cos5_err = np.sqrt(np.maximum(div(sy2, n) - self.cos5 ** 2, 0) / np.where(n > 0, n, np.nan))
+        k5 = np.searchsorted(self.res_edges, np.arange(N_CENT), side="right") - 1    # 1% bin (integer cent) -> 5% bin
+        self.cos = self.cos5[k5]
+        self.r_sub = np.sqrt(np.where(self.cos > 0, self.cos, np.nan))
+        self.r_ns = np.array([res_k1(np.sqrt(2) * chi_of(r)) for r in self.r_sub])
+        self.res = {"NS": self.r_ns, "S": self.r_sub, "N": self.r_sub}
+        self.mod = {(k, r, pl): np.array([self.fit(self.t[f"p{k}_{r}_{pl}"][:, b]) for b in range(N_CENT)])
+                    for k in ("sub", "unsub") for r in RADII for pl in PLANES}         # (60, [c, a, a_err, chi2/ndf])
+
+    # modulation of the mean
+    @staticmethod
+    def profile(s):
+        """Mean and its error per Delta phi bin from (Sum y, Sum y^2, n)."""
+        sy, sy2, n = s
+        m = div(sy, n)
+        return m, np.sqrt(np.maximum(div(sy2, n) - m ** 2, 0) / np.where(n > 0, n, np.nan))
+
+    def fit(self, s):
+        """<pT> = c + 2 a cos 2 Delta phi over the Delta phi bins: (c, a, a_err, chi2 / ndf)."""
+        m, me = self.profile(s)
+        p, cov, chi2, ndf = lsq(m, me, self.X)
+        return p[0], p[1], np.sqrt(cov[1, 1]), chi2 / ndf if ndf else np.nan
+
+    def fit_class(self, kind, r, pl, lo, hi):
+        """Fit of the class's summed profile, in the measured plane (no resolution correction)."""
+        return self.fit(self.t[f"p{kind}_{r}_{pl}"][:, lo:hi].sum(1))
+
+    def fit_a4(self, kind, r, pl, lo, hi):
+        """<pT> = c + 2 a cos 2 Delta phi + 2 a4 cos 4 Delta phi for the class (measured plane): (a4, a4_err)."""
+        e = self.dphi_edges
+        c4 = (np.sin(4 * e[1:]) - np.sin(4 * e[:-1])) / (4 * np.diff(e))
+        m, me = self.profile(self.t[f"p{kind}_{r}_{pl}"][:, lo:hi].sum(1))
+        p, cov, _, _ = lsq(m, me, np.column_stack([self.X, 2 * c4]))
+        return p[2], np.sqrt(cov[2, 2])
+
+    def cones(self, kind, r, pl):
+        """Cones with a Psi_2 per 1% bin."""
+        return self.t[f"p{kind}_{r}_{pl}"][2].sum(-1)
+
+    def jet_weights(self, r):
+        """In-time jets above the raw completeness edge per 1% bin (the weights of a in the jet bias)."""
+        return self.fk.t[f"jet_tw_{r}"][:, self.fk.centers >= self.fk.complete[r]].sum(1)
+
+    def a_true(self, kind, r, pl, lo, hi, w=None, res=None):
+        """a / R per 1% bin, averaged over [lo, hi) with weights w (default: the cones): (a_true, error)."""
+        R = self.res[pl] if res is None else res
+        a, ae = self.mod[(kind, r, pl)][lo:hi, 1] / R[lo:hi], self.mod[(kind, r, pl)][lo:hi, 2] / R[lo:hi]
+        w = (self.cones(kind, r, pl) if w is None else w)[lo:hi]
+        ok = np.isfinite(a) & (w > 0)
+        W = w[ok].sum()
+        return (w[ok] * a[ok]).sum() / W, np.sqrt((w[ok] ** 2 * ae[ok] ** 2).sum()) / W
+
+    def r_class(self, lo, hi, r="r02", pl="NS"):
+        """Cone-weighted mean resolution of a class."""
+        w = self.cones("sub", r, pl)[lo:hi]
+        R = self.res[pl][lo:hi]
+        ok = np.isfinite(R)
+        return (w[ok] * R[ok]).sum() / w[ok].sum()
+
+    def res_cones(self, r):
+        """Resolution from the unsubtracted cones per 1% bin (same a_true in the three planes, no chi extrapolation):
+        a_RP = sqrt(a_S a_N / <cos 2(Psi_S - Psi_N)>), R_pl = a_pl / a_RP."""
+        a = {pl: self.mod[("unsub", r, pl)][:, 1] for pl in PLANES}
+        with np.errstate(invalid="ignore"):
+            a_rp = np.sqrt(a["S"] * a["N"] / self.cos)
+        return {pl: div(a[pl], a_rp) for pl in PLANES}
+
+    # yields per raw bin
+    def tail(self, r, lo, hi):
+        """Per 1 GeV raw bin: v2 in the measured NS plane (value, error) of the cone yield (positive side) and of the
+        mirrored negative side, the mirrored counts m and s = dln m / dx; the summed (dphi, pT) hist H."""
+        fk = self.fk
+        H = self.t[f"h2dphi_{r}"][lo // 10:hi // 10].sum(0)                              # (dphi, pT with flow)
+        e = fk.raw_1gev(H[0])[0]
+        pos = np.stack([fk.raw_1gev(row)[1] for row in H])
+        mir = np.stack([fk.raw_1gev(fk.mirror(row))[1] for row in H])
+        x = 0.5 * (e[1:] + e[:-1])
+
+        def v2(cnt):
+            out = np.full((cnt.shape[1], 2), np.nan)
+            for k in np.flatnonzero(cnt.sum(0) >= TAIL_MIN):
+                N = cnt[:, k]
+                p, cov, _, _ = lsq(N, np.sqrt(np.maximum(N, 1)), self.X)
+                out[k] = ratio_err(p, cov)
+            return out
+
+        m = mir.sum(0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = np.gradient(np.log(np.where(m > 0, m, np.nan)), x)
+        return {"x": x, "edges": e, "pos": v2(pos), "mir": v2(mir), "m": m, "s": s, "H": H}
+
+    def width_mod(self, r, lo, hi):
+        """RMS of the subtracted cone pT per Delta phi bin and its relative modulation b / RMS_0 (measured plane):
+        RMS = RMS_0 (1 + 2 b cos 2 Delta phi)."""
+        H = self.t[f"h2dphi_{r}"][lo // 10:hi // 10].sum(0)[:, 1:-1]
+        x = self.fk.centers[1:-1]
+        n = H.sum(1)
+        mean = (H * x).sum(1) / n
+        rms = np.sqrt((H * (x - mean[:, None]) ** 2).sum(1) / n)
+        p, cov, _, _ = lsq(rms, rms / np.sqrt(2 * n), self.X)
+        return rms, ratio_err(p, cov)
+
+    def var_mod(self, r, lo, hi, left=False):
+        """Variance of the subtracted cone pT, V = V0 (1 + 2 beta cos 2 Delta phi): (V0, beta_true, error), beta
+        corrected for the resolution. left: the UE part only, 2 x the variance of the side below the median (the
+        right side holds the real jets)."""
+        H = self.t[f"h2dphi_{r}"][lo // 10:hi // 10].sum(0)[:, 1:-1]
+        x = self.fk.centers[1:-1]
+        tot = H.sum(0)
+        med = x[np.searchsorted(np.cumsum(tot), 0.5 * tot.sum())]
+        n = H.sum(1)
+        if left:
+            V = 2 * (H[:, x < med] * (x[x < med] - med) ** 2).sum(1) / n
+        else:
+            mean = (H * x).sum(1) / n
+            V = (H * (x - mean[:, None]) ** 2).sum(1) / n
+        p, cov, _, _ = lsq(V, V * np.sqrt(2 / n), self.X)
+        beta, be = ratio_err(p, cov)
+        R = self.r_class(lo, hi, r)
+        return p[0], beta / R, be / R
+
+    # bias prediction
+    def slope_n(self, r, lo, hi):
+        """Local shape of the in-time raw jet spectrum N(x) (1 GeV bins), from a quadratic in x fitted to ln N over 7
+        bins, all inside the complete range with >= 20 jets each: n(x) = -x dln N / dx, and N''/N = (ln N)'' +
+        ((ln N)')^2 (the second derivative that a change of the smearing variance acts on)."""
+        e, N = self.fk.raw_1gev(self.fk.jets(r, "tw", lo, hi))
+        x = 0.5 * (e[1:] + e[:-1])
+        n, q = np.full(len(x), np.nan), np.full(len(x), np.nan)
+        for k in range(3, len(x) - 3):
+            sl = slice(k - 3, k + 4)
+            if e[k - 3] < self.fk.complete[r] or (N[sl] < 20).any():
+                continue
+            u = x[sl] - x[k]
+            p, _, _, _ = lsq(np.log(N[sl]), 1 / np.sqrt(N[sl]), np.stack([np.ones(7), u, u ** 2], 1))
+            n[k] = -x[k] * p[1]
+            q[k] = 2 * p[2] + p[1] ** 2
+        return x, n, q
+
+    def n_over_x(self, r, ic, w_lo, w_hi):
+        """<n(x) / x> and <N''/N> over the raw pT x of the jets in a calibrated window (all jets of the 20% class,
+        P(raw | calib) of the map); both held constant outside the range where they are measured. Also: the share of
+        the window's jets below the raw completeness edge, the mean raw pT, and n at it."""
+        lo, hi = CENT20[ic]
+        x, n, q = self.slope_n(r, lo, hi)
+        ok = np.isfinite(n)
+        m = self.t[f"map_{r}"][ic]
+        ce = self.fk.calib_edges
+        W = m[1 + np.searchsorted(ce, w_lo):1 + np.searchsorted(ce, w_hi)].sum(0)[1:-1]
+        xr = 0.5 * (self.fk.raw_map_edges[1:] + self.fk.raw_map_edges[:-1])
+        W = np.where(xr > 1, W, 0)
+        nr = np.interp(xr, x[ok], n[ok])
+        qr = np.interp(xr, x[ok], q[ok])
+        mean_raw = (W * xr).sum() / W.sum()
+        return ((W * nr / np.where(xr > 1, xr, 1)).sum() / W.sum(), (W * qr).sum() / W.sum(),
+                W[xr < self.fk.complete[r]].sum() / W.sum(), mean_raw, float(np.interp(mean_raw, x[ok], n[ok])))
+
+    def fake_calib(self, r, ic, a_sub):
+        """Per calibrated 1 GeV bin: v2 of the fakes (true plane) = mirrored-cone v2 / R - 2 a_sub s(x), averaged over
+        the mirrored cones mapped from the raw bins with a v2; (v2 x mapped cones, mapped cones with a v2, all mapped
+        mirrored cones)."""
+        lo, hi = CENT20[ic]
+        fk = self.fk
+        tl = self.tail(r, lo, hi)
+        vf = tl["mir"][:, 0] / self.r_class(lo, hi, r) - 2 * a_sub * tl["s"]
+        mfine = fk.mirror(tl["H"].sum(0))
+        k = (np.arange(len(mfine)) - 1) // 4                                               # fine bin (with flow) -> 1 GeV bin
+        inside = (k >= 0) & (k < len(vf))
+        vfine = np.where(inside, vf[np.clip(k, 0, len(vf) - 1)], np.nan)
+        use = np.isfinite(vfine)
+        T = fk.transfer(r)[:, fk.map_index()]
+        return T @ np.where(use, mfine * vfine, 0), T @ np.where(use, mfine, 0), T @ mfine
+
+    def predict(self, r, ic, v2meas):
+        """Rows per calibrated window of the 20% class: the bias terms and the measured in-time v2 (flow, no flow)."""
+        lo, hi = CENT20[ic]
+        wj = self.jet_weights(r)
+        a_sub, a_sub_e = self.a_true("sub", r, "NS", lo, hi, w=wj)
+        a_uns, a_uns_e = self.a_true("unsub", r, "NS", lo, hi, w=wj)
+        num, den, den_all = self.fake_calib(r, ic, a_sub)
+        e, cn, cv, j, jv = self.fk.ratio_calib(r, lo, hi, True)
+        V0, beta, beta_e = self.var_mod(r, lo, hi)
+        V0l, betal, betal_e = self.var_mod(r, lo, hi, left=True)
+        rows = []
+        for w_lo, w_hi in V2_WINDOWS:
+            sel = (e[:-1] >= w_lo) & (e[1:] <= w_hi)
+            nx, npp, below, mean_raw, n_mean = self.n_over_x(r, ic, w_lo, w_hi)
+            f = Fakes.n_ind(r) * cn[sel].sum() / j[sel].sum()
+            v_fake = num[sel].sum() / den[sel].sum() if den[sel].sum() > 0 else np.nan
+            v_shift = a_sub * nx
+            v_width = 0.5 * beta * V0 * npp
+            it = v2meas.get(("iter", r, lo, w_lo), (np.nan, np.nan))
+            nf = v2meas.get(("iternf", r, lo, w_lo), (np.nan, np.nan))
+            rows.append({"radius": r, "cent_lo": lo, "cent_hi": hi, "pt_lo": w_lo, "pt_hi": w_hi,
+                         "a_sub_true": a_sub, "a_sub_true_err": a_sub_e, "a_unsub_true": a_uns, "a_unsub_true_err": a_uns_e,
+                         "var0": V0, "beta_true": beta, "beta_true_err": beta_e, "var0_left": V0l, "beta_true_left": betal,
+                         "mean_raw_pt": mean_raw, "n_at_mean_raw": n_mean, "n_over_x": nx, "npp_over_n": npp,
+                         "share_below_complete": below,
+                         "f_mirror": f, "v2_fake_mirror": v_fake, "fake_mapped_with_v2": den[sel].sum() / den_all[sel].sum(),
+                         "term_shift": v_shift, "term_width": v_width, "term_width_left": 0.5 * betal * V0l * npp,
+                         "v2_pred": v_shift + v_width, "v2_iter": it[0], "v2_iter_err": it[1],
+                         "v2_noflow": nf[0], "v2_noflow_err": nf[1], "v2_noflow_pred_shift": a_uns * nx,
+                         "gap_meas": it[0] - nf[0], "gap_meas_err": np.hypot(it[1], nf[1]), "gap_pred": -(a_uns - a_sub) * nx})
+        return rows
+
+
+def read_v2(path):
+    """In-time jet v2 (flattened Q, opposite side, global reference flow, 20% classes) of plot_jet_v2.py's v2.csv:
+    {(jet, radius, cent_lo, pt_lo): (v2, err)}."""
+    out = {}
+    if path is None or not path.exists():
+        print(f"Warning: no jet v2 CSV ({path}): E5 / E6 without the measured v2")
+        return out
+    with path.open() as fh:
+        for row in csv.DictReader(fh):
+            if (row["jets"], row["level"], row["pairing"], row["with_ffail"], row["with_v2cut"], row["ref_norm"],
+                    row["class_width"]) == ("tw", "flat", "opp", "0", "0", "global", "20"):
+                out[(row["jet"], row["radius"], int(row["cent_lo"]), int(float(row["pt_lo"])))] = \
+                    (float(row["v2"]), float(row["v2_err"]))
+    return out
+
+
+EP_LINES = [r"$\Delta\phi = |\phi_{\mathrm{cone}} - \Psi_{2}|$, folded into $[0, \pi/2]$"]
+RES_LINE = r"Corrected for the $\Psi_{2}$ resolution"
+CENT5 = tuple((c, c + 5) for c in range(0, N_CENT, 5))
+PLANE_STYLE = {"NS": dict(mfc=None), "S": dict(mfc="none"), "N": dict(mfc="white", alpha=0.6)}
+
+
+def plot_e1(c, ep, r):
+    """<cone pT> - c vs Delta phi (sEPD NS plane, measured plane) per 20% class, without and with the subtraction."""
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 2, figsize=(26, 9.5), gridspec_kw={"wspace": 0.22})
+    x = 0.5 * (ep.dphi_edges[1:] + ep.dphi_edges[:-1])
+    xf = np.linspace(0, np.pi / 2, 200)
+    for ax, kind, title in ((axes[0], "unsub", "No UE subtraction"), (axes[1], "sub", "After the UE subtraction")):
+        ys = []
+        for i, (lo, hi) in enumerate(CENT20):
+            s = ep.t[f"p{kind}_{r}_NS"][:, lo:hi].sum(1)
+            m, me = ep.profile(s)
+            c0, a, ae, chi = ep.fit(s)
+            ax.errorbar(x + (i - 1) * 0.01, m - c0, yerr=me, fmt="o", color=COL20[i], markersize=8, elinewidth=1.6,
+                        label=rf"{lo}-{hi}%: $a$ = {1000 * a:.2f} $\pm$ {1000 * ae:.2f} MeV")
+            ax.plot(xf, 2 * a * np.cos(2 * xf), color=COL20[i], linewidth=1.8)
+            ys.append(np.r_[m - c0 + me, m - c0 - me, 2 * a, -2 * a])
+        ax.axhline(0, color="gray", linestyle=":")
+        y = np.concatenate(ys)
+        pad = 0.08 * (y.max() - y.min())
+        ax.set_ylim(y.min() - pad, y.max() + 0.75 * (y.max() - y.min()))
+        ax.set_xlim(0, np.pi / 2)
+        ax.set_xlabel(r"$\Delta\phi = |\phi_{\mathrm{cone}} - \Psi_{2}|$ [rad]", fontsize=24)
+        ax.set_ylabel(r"$\langle p_{T}^{\mathrm{cone}} \rangle - c$ [GeV]", fontsize=24)
+        ax.tick_params(labelsize=20)
+        ax.text(0.97, 0.95, title, transform=ax.transAxes, ha="right", va="top", fontsize=24, fontweight="bold")
+        ax.legend(loc="upper right", bbox_to_anchor=(1.0, 0.88), fontsize=19, frameon=False)
+    info(axes[0], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+                   r"$\Psi_{2}$ of the sEPD North+South", "(measured plane, no resolution correction)",
+                   r"Fit: $\langle p_{T} \rangle = c + 2a\cos 2\Delta\phi$"], fs=19)
+    c.header(axes[1], r)
+    fig.subplots_adjust(left=0.07, right=0.98, bottom=0.12, top=0.93)
+    c.save(fig, f"event_plane/E1_cone_vs_psi_{r}.png", adjust=False)
+
+
+def plot_e2(c, ep):
+    """a_true vs centrality (5% bins from the 1% fits): unsubtracted, subtracted, and their ratio; both radii, three planes."""
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(32, 9.5), gridspec_kw={"wspace": 0.25})
+    xc = np.array([lo + 2.5 for lo, _ in CENT5])
+    mk = {"NS": "o", "S": "^", "N": "v"}
+    for r in RADII:
+        for ip, pl in enumerate(PLANES):
+            off = (ip - 1) * 0.5 + (0.25 if r == "r03" else -0.25)
+            vals_ = {}
+            for kind in ("unsub", "sub"):
+                vals_[kind] = np.array([ep.a_true(kind, r, pl, lo, hi) for lo, hi in CENT5])
+            lab = rf"$R = {RADII[r]['r']:g}$, {PLANE_LABEL[pl]}"
+            kw = dict(fmt=mk[pl], color=R_COLOR[r], markersize=8 if pl == "NS" else 7, elinewidth=1.4,
+                      mfc=R_COLOR[r] if pl == "NS" else "none")
+            for ax, kind in zip(axes[:2], ("unsub", "sub")):
+                ax.errorbar(xc + off, vals_[kind][:, 0], yerr=vals_[kind][:, 1], label=lab, **kw)
+            q = vals_["sub"][:, 0] / vals_["unsub"][:, 0]
+            qe = np.abs(q) * np.hypot(vals_["sub"][:, 1] / vals_["sub"][:, 0], vals_["unsub"][:, 1] / vals_["unsub"][:, 0])
+            axes[2].errorbar(xc + off, 100 * q, yerr=100 * qe, label=lab, **kw)
+    for ax in axes:
+        ax.axhline(0, color="gray", linestyle=":")
+        ax.set_xlim(0, N_CENT)
+        ax.set_xlabel("Centrality [%]", fontsize=24)
+        ax.tick_params(labelsize=20)
+    axes[0].set_ylabel(r"$a_{\mathrm{true}}$, no UE subtraction [GeV]", fontsize=24)
+    axes[1].set_ylabel(r"$a_{\mathrm{true}}$, after the UE subtraction [GeV]", fontsize=24)
+    axes[2].set_ylabel(r"Left after the subtraction: $a_{\mathrm{sub}} / a_{\mathrm{unsub}}$ [%]", fontsize=24)
+    for ax in axes:
+        lo_, hi_ = ax.get_ylim()
+        ax.set_ylim(min(lo_, 0), hi_ + 0.55 * (hi_ - min(lo_, 0)))
+    info(axes[0], ["UE modulation in random cones", r"$\langle p_{T}^{\mathrm{cone}} \rangle = c + 2a\cos 2(\phi - \Psi_{2})$",
+                   RES_LINE, r"($R$ from $\langle\cos 2(\Psi_{S} - \Psi_{N})\rangle$, $\chi$ method)",
+                   "5% bins (cone-weighted 1% fits)"], fs=19)
+    axes[1].legend(loc="upper right", fontsize=17, frameon=False, ncol=2, columnspacing=0.8, handletextpad=0.2)
+    c.header(axes[2])
+    fig.subplots_adjust(left=0.05, right=0.99, bottom=0.12, top=0.93)
+    c.save(fig, "event_plane/E2_modulation.png", adjust=False)
+
+
+def plot_e3(c, ep):
+    """<cos 2(Psi_S - Psi_N)>, the chi-method resolutions, and the resolutions from the unsubtracted cones."""
+    hep.style.use("ATLAS")
+    fig, ax = plt.subplots(figsize=(20, 10))
+    xc5 = 0.5 * (ep.res_edges[1:] + ep.res_edges[:-1])
+    sel5 = xc5 < N_CENT
+    ax.errorbar(xc5[sel5], ep.cos5[sel5], yerr=ep.cos5_err[sel5], fmt="s", color="0.3", markersize=9,
+                label=r"$\langle\cos 2(\Psi_{S} - \Psi_{N})\rangle$ (event QA)")
+    xc = np.array([lo + 2.5 for lo, _ in CENT5])
+    rsub = np.array([np.nanmean(ep.r_sub[lo:hi]) for lo, hi in CENT5])
+    rns = np.array([np.nanmean(ep.r_ns[lo:hi]) for lo, hi in CENT5])
+    ax.plot(xc, rsub, "-", color="#4daf4a", linewidth=2.5, label=r"$R_{S} = R_{N} = \sqrt{\langle\cos\rangle}$")
+    ax.plot(xc, rns, "-", color="#984ea3", linewidth=2.5, label=r"$R_{NS}$ ($\chi$ method)")
+    for r in RADII:
+        rc = ep.res_cones(r)
+        w = ep.cones("unsub", r, "NS")
+        for pl, col, m in (("NS", "#984ea3", "o"), ("S", "#4daf4a", "^"), ("N", "#4daf4a", "v")):
+            v = np.array([np.nansum(w[lo:hi] * rc[pl][lo:hi]) / w[lo:hi].sum() for lo, hi in CENT5])
+            ax.plot(xc + (0.4 if r == "r03" else -0.4), v, R_MARKER[r] if pl == "NS" else m, color=col, markersize=9,
+                    mfc=col if r == "r02" else "none", linestyle="none",
+                    label=rf"$R_{{{pl}}}$ from cones, $R = {RADII[r]['r']:g}$")
+    ax.set_xlim(0, N_CENT)
+    ax.set_ylim(0, 0.75)
+    ax.set_xlabel("Centrality [%]", fontsize=24)
+    ax.set_ylabel(r"Resolution $\langle\cos 2(\Psi_{2} - \Psi_{RP})\rangle$", fontsize=24)
+    ax.tick_params(labelsize=20)
+    info(ax, ["sEPD event-plane resolution", "Lines: from the South-North correlation",
+              r"Points: unsubtracted cones, $a_{\mathrm{pl}} / \sqrt{a_{S} a_{N} / \langle\cos\rangle}$",
+              "(same UE modulation in each plane)", "Event QA: all calibrated events per 5%"], x=1.03, y=1.0, fs=20)
+    ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=19, frameon=False)
+    c.header(ax)
+    fig.subplots_adjust(left=0.08, right=0.64, bottom=0.11, top=0.94)
+    c.save(fig, "event_plane/E3_resolution.png", adjust=False)
+
+
+def plot_e4(c, ep, r):
+    """v2 (true plane) of the cone yield per raw bin, of the mirrored negative side, and the fake estimate."""
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
+    ys = []
+    wj = ep.jet_weights(r)
+    for (lo, hi), ax in zip(CENT20, axes):
+        tl = ep.tail(r, lo, hi)
+        R = ep.r_class(lo, hi, r)
+        a_sub = ep.a_true("sub", r, "NS", lo, hi, w=wj)[0]
+        sel = (tl["x"] >= TAIL_RAW[0]) & (tl["x"] <= TAIL_RAW[1])
+        x = tl["x"]
+        for key, col, lab, off in (("pos", CONE_COLOR, "Cones (UE fluctuations + real jets)", -0.15),
+                                   ("mir", MIRROR_COLOR, "Mirrored negative side (UE only)", 0.15)):
+            v, ve = tl[key][:, 0] / R, tl[key][:, 1] / R
+            ok = sel & np.isfinite(v)
+            ax.errorbar(x[ok] + off, v[ok], yerr=ve[ok], fmt="o", color=col, markersize=8, elinewidth=1.5, label=lab)
+            ys.append(np.r_[v[ok] - ve[ok], v[ok] + ve[ok]])
+        vf = tl["mir"][:, 0] / R - 2 * a_sub * tl["s"]
+        ok = sel & np.isfinite(vf)
+        ax.plot(x[ok], vf[ok], "-", color="black", linewidth=2.2,
+                label=r"Fakes: mirrored $-\,2 a_{\mathrm{sub}}\, d\ln m / dx$")
+        rms, (b, be) = ep.width_mod(r, lo, hi)
+        ax.axhline(0, color="gray", linestyle=":")
+        ax.text(0.04, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="left", va="top", fontsize=26, fontweight="bold")
+        ax.text(0.96, 0.06, rf"RMS modulation $b / \mathrm{{RMS}}_0$ = {b / R:.3f} $\pm$ {be / R:.3f}" + "\n"
+                rf"$a_{{\mathrm{{sub}}}}$ = {1000 * a_sub:.0f} MeV, $R_{{NS}}$ = {R:.2f}",
+                transform=ax.transAxes, ha="right", va="bottom", fontsize=19)
+        ax.set_xlabel(f"Cone {RAW_PT}", fontsize=22)
+        ax.tick_params(labelsize=20)
+    y = np.concatenate(ys)
+    y = y[np.isfinite(y)]
+    lo_, hi_ = np.percentile(y, [1, 99])
+    axes[0].set_ylim(min(lo_, -0.05), hi_ + 0.35 * (hi_ - lo_))
+    axes[0].set_xlim(*TAIL_RAW)
+    axes[0].set_ylabel(r"$v_{2}$ of the cone yield", fontsize=24)
+    info(axes[2], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$", SUB_LINE,
+                   r"Yield vs $\Delta\phi$ to $\Psi_{2}$ (sEPD North+South)", r"per 1 GeV bin: $A(1 + 2v_{2}\cos 2\Delta\phi)$",
+                   RES_LINE, "Mirrored: cone $p_{T} \\leq -x$ at $+x$", f"Bins with < {TAIL_MIN} cones not drawn"],
+         x=1.04, y=1.0, fs=20)
+    axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
+    c.header(axes[2], r)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
+    c.save(fig, f"event_plane/E4_tail_v2_{r}.png", adjust=False)
+
+
+def plot_e5(c, rows, r):
+    """Measured in-time jet v2 vs calibrated window with the predicted bias terms, per 20% class."""
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
+    ys = []
+    for (lo, hi), ax in zip(CENT20, axes):
+        rs = [q for q in rows if q["radius"] == r and q["cent_lo"] == lo]
+        x = np.array([0.5 * (q["pt_lo"] + q["pt_hi"]) for q in rs])
+        xe = np.array([0.5 * (q["pt_hi"] - q["pt_lo"]) for q in rs])
+        g = lambda k: np.array([q[k] for q in rs])
+        ax.errorbar(x, g("v2_iter"), xerr=xe, yerr=g("v2_iter_err"), fmt="o", color="black", markersize=10,
+                    elinewidth=1.6, label="Measured, in-time jets")
+        for k, col, m, lab, off in (("v2_pred", "#984ea3", "D", "Predicted bias: sum", 0.0),
+                                    ("term_shift", CONE_COLOR, "s", r"Mean shift: $a_{\mathrm{sub}} \langle n / p_{T}^{\mathrm{raw}} \rangle$", -0.6),
+                                    ("term_width", MIRROR_COLOR, "^", r"Width: $\frac{1}{2} \beta\, \sigma^{2} \langle N'' / N \rangle$", 0.6)):
+            ax.plot(x + off, g(k), m, color=col, markersize=10, mfc=col if k == "v2_pred" else "none", mew=2, label=lab)
+        ys.append(np.r_[g("v2_iter") - g("v2_iter_err"), g("v2_iter") + g("v2_iter_err"), g("v2_pred")])
+        ax.axhline(0, color="gray", linestyle=":")
+        ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
+        ax.set_xlabel(f"Jet {CALIB_PT}", fontsize=24)
+        ax.tick_params(labelsize=20)
+    y = np.concatenate(ys)
+    y = y[np.isfinite(y)]
+    axes[0].set_ylim(min(y.min(), 0) - 0.03, y.max() + 0.06)
+    axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
+    axes[0].set_ylabel(r"Jet $v_{2}$", fontsize=24)
+    info(axes[2], [f"Anti-kt jets, R = {RADII[r]['r']:g}", rf"$|\eta| < {RADII[r]['eta_max']:g}$", *STATUS_LINES,
+                   r"Measured: $v_{2}\{\mathrm{SP}\}$, in-time jets", r"Bias from random cones vs $\Psi_{2}$:",
+                   r"$a_{\mathrm{sub}}$: leftover modulation of the mean", r"$\sigma^{2}(1 + 2\beta\cos 2\Delta\phi)$: cone variance",
+                   r"$N(p_{T}^{\mathrm{raw}})$: in-time jet spectrum"], x=1.04, y=1.0, fs=20)
+    axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
+    c.header(axes[2], r)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
+    c.save(fig, f"event_plane/E5_bias_prediction_{r}.png", adjust=False)
+
+
+def plot_e6(c, rows):
+    """v2 with minus without the flow subtraction: measured (in-time jets) and the energy-scale prediction."""
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
+    ys = []
+    for (lo, hi), ax in zip(CENT20, axes):
+        for k, r in enumerate(RADII):
+            rs = [q for q in rows if q["radius"] == r and q["cent_lo"] == lo]
+            x = np.array([0.5 * (q["pt_lo"] + q["pt_hi"]) for q in rs]) + (k - 0.5) * 0.6
+            g = lambda kk: np.array([q[kk] for q in rs])
+            lab = rf"$R = {RADII[r]['r']:g}$"
+            ax.errorbar(x, g("gap_meas"), yerr=g("gap_meas_err"), fmt=R_MARKER[r], color=R_COLOR[r], markersize=10,
+                        elinewidth=1.6, label=f"{lab}: measured")
+            ax.plot(x, g("gap_pred"), "-", color=R_COLOR[r], linewidth=2.5,
+                    label=rf"{lab}: $-(a_{{\mathrm{{unsub}}}} - a_{{\mathrm{{sub}}}}) \langle n / p_{{T}}^{{\mathrm{{raw}}}} \rangle$")
+            ys.append(np.r_[g("gap_meas") - g("gap_meas_err"), g("gap_meas") + g("gap_meas_err"), g("gap_pred")])
+        ax.axhline(0, color="gray", linestyle=":")
+        ax.text(0.96, 0.05, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="bottom", fontsize=26, fontweight="bold")
+        ax.set_xlabel(f"Jet {CALIB_PT}", fontsize=24)
+        ax.tick_params(labelsize=20)
+    y = np.concatenate(ys)
+    y = y[np.isfinite(y)]
+    axes[0].set_ylim(y.min() - 0.05, max(y.max(), 0) + 0.05)
+    axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
+    axes[0].set_ylabel(r"$v_{2}$(with flow subtraction) $-$ $v_{2}$(without)", fontsize=24)
+    info(axes[2], ["Flow vs no-flow UE subtraction", "Anti-kt jets, in-time", r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
+                   "Line: energy-scale shift only,", "slope n of the flow-subtracted jets", *STATUS_LINES[2:]],
+         x=1.04, y=1.0, fs=20)
+    axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
+    c.header(axes[2])
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
+    c.save(fig, "event_plane/E6_noflow_gap.png", adjust=False)
+
+
+def write_ep_csvs(c, ep, rows):
+    out = c.out / "csv"
+    out.mkdir(parents=True, exist_ok=True)
+    mod = []
+    wj = {r: ep.jet_weights(r) for r in RADII}
+    for r in RADII:
+        for pl in PLANES:
+            for kind in ("unsub", "sub"):
+                for lo, hi in CENT10 + CENT20:
+                    c0, a, ae, chi = ep.fit_class(kind, r, pl, lo, hi)
+                    at, ate = ep.a_true(kind, r, pl, lo, hi)
+                    aj, aje = ep.a_true(kind, r, pl, lo, hi, w=wj[r])
+                    a4, a4e = ep.fit_a4(kind, r, pl, lo, hi)
+                    mod.append({"radius": r, "plane": pl, "cone": kind, "cent_lo": lo, "cent_hi": hi, "c": c0,
+                                "a_measured_plane": a, "a_measured_plane_err": ae, "chi2_ndf": chi,
+                                "a4_measured_plane": a4, "a4_measured_plane_err": a4e,
+                                "resolution": ep.r_class(lo, hi, r, pl), "a_true": at, "a_true_err": ate,
+                                "a_true_jet_weighted": aj, "a_true_jet_weighted_err": aje})
+    for name, data in (("cone_ep_modulation.csv", mod), ("v2_bias_prediction.csv", rows)):
+        with (out / name).open("w", newline="") as fh:
+            wr = csv.DictWriter(fh, fieldnames=list(data[0]))
+            wr.writeheader()
+            wr.writerows(data)
+        print(f"Saved: {out / name}")
+
+
+def ep_summary(ep, rows):
+    t = ep.t
+    print(f"Cones vs Psi_2: selected events without a finite NS Q: {t['psibad'].sum():,.0f}; event QA resolution from "
+          f"{t.get('res_runs', np.zeros(1))[0]:.0f} runs")
+    for lo, hi in CENT20:
+        print(f"  {lo}-{hi}%: <cos 2(Psi_S - Psi_N)> {np.mean(ep.cos[lo:hi]):.4f}, R_sub {ep.r_class(lo, hi, pl='S'):.3f}, "
+              f"R_NS {ep.r_class(lo, hi):.3f}; from the cones R_NS "
+              + ", ".join(f"{r} {np.nanmean(ep.res_cones(r)['NS'][lo:hi]):.3f}" for r in RADII))
+        for r in RADII:
+            u = ep.a_true("unsub", r, "NS", lo, hi)
+            s = ep.a_true("sub", r, "NS", lo, hi)
+            sS, sN = ep.a_true("sub", r, "S", lo, hi), ep.a_true("sub", r, "N", lo, hi)
+            a4 = ep.fit_a4("sub", r, "NS", lo, hi)
+            chi = ep.fit_class("sub", r, "NS", lo, hi)[3]
+            print(f"    {r}: a_true unsub {u[0]:.4f} +- {u[1]:.4f}, sub NS {s[0]:.4f} +- {s[1]:.4f} (S {sS[0]:.4f}, "
+                  f"N {sN[0]:.4f}) GeV, left {100 * s[0] / u[0]:.1f}%; sub cos 2 fit chi2/ndf {chi:.1f}, "
+                  f"a4 (measured plane) {1000 * a4[0]:.2f} +- {1000 * a4[1]:.2f} MeV")
+    for r in RADII:
+        for lo, hi in CENT20:
+            V0, b, be = ep.var_mod(r, lo, hi)
+            V0l, bl, ble = ep.var_mod(r, lo, hi, left=True)
+            print(f"  {r} {lo}-{hi}%: variance V0 {V0:.2f} GeV^2, beta_true {b:.4f} +- {be:.4f}; UE side only V0 {V0l:.2f}, "
+                  f"beta_true {bl:.4f} +- {ble:.4f}")
+    print("  Bias prediction (r, class, window: <n/x>, <N''/N>, shift, width (UE side), sum | measured; mirror f, v2; "
+          "gap meas / pred):")
+    for q in rows:
+        print(f"    {q['radius']} {q['cent_lo']:>2}-{q['cent_hi']:<2} {q['pt_lo']:>2}-{q['pt_hi']:<2}: "
+              f"<n/x> {q['n_over_x']:.3f} <N''/N> {q['npp_over_n']:.3f} (raw {q['mean_raw_pt']:.1f}, n {q['n_at_mean_raw']:.1f}, "
+              f"below {q['share_below_complete']:.2f}) shift {q['term_shift']:.3f} width {q['term_width']:.3f} "
+              f"({q['term_width_left']:.3f}) sum {q['v2_pred']:.3f} | meas {q['v2_iter']:.3f}; f {q['f_mirror']:.3f} "
+              f"v2 {q['v2_fake_mirror']:.3f}; gap {q['gap_meas']:.3f} / {q['gap_pred']:.3f}")
+
+
 # CSV and summary
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -846,10 +1460,15 @@ def summary(c):
 
 def main():
     parser = argparse.ArgumentParser(description="Random cones vs jets at raw and calibrated pT (tasks/jet-random-cone-fakes.md)")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-10-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-11-26/test.list"),
                         help="List of Jet-RCone ROOT files named <run>.root (default: %(default)s)")
     parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-08-26/test.list"),
                         help="List of the f4a hist files <run>.root, for hLuminosity and the event count (default: %(default)s)")
+    parser.add_argument("--ep-qa-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-10-26/test.list"),
+                        help="List of the event QA files <run>.root, for <cos 2(Psi_S - Psi_N)> (default: %(default)s)")
+    parser.add_argument("--v2-csv", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2/csv/v2.csv"),
+                        help="Jet v2 CSV of plot_jet_v2.py, compared with the predicted bias (default: %(default)s)")
+    parser.add_argument("--ep-only", action="store_true", help="Only the cones vs the event plane (E1-E6 and their CSVs)")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_rcone"),
                         help="Output directory (default: %(default)s)")
     parser.add_argument("--runs", nargs="*", type=int, help="Specific run number(s) (default: all runs in the list)")
@@ -863,11 +1482,12 @@ def main():
     timer = StageTimer()
     files = parse_list_file(args.file)
     lumi_files = parse_list_file(args.lumi_list) if args.lumi_list and args.lumi_list.exists() else {}
+    ep_files = parse_list_file(args.ep_qa_list) if args.ep_qa_list and args.ep_qa_list.exists() else {}
     if args.runs:
         files = {r: p for r, p in files.items() if r in set(args.runs)}
     if not files:
         sys.exit("No runs to process")
-    tasks = [(r, files[r], lumi_files.get(r)) for r in sorted(files)]
+    tasks = [(r, files[r], lumi_files.get(r), ep_files.get(r)) for r in sorted(files)]
 
     cache_path = None
     if not args.no_cache:
@@ -889,6 +1509,21 @@ def main():
     fk = Fakes(inputs)
     c = Ctx(fk, inputs, None, args.output_dir, args.save_pdf)
     c.lumi = summary(c)
+    ep = EPMod(inputs, fk)
+    v2meas = read_v2(args.v2_csv)
+    rows = [q for r in RADII for ic in range(len(CENT20)) for q in ep.predict(r, ic, v2meas)]
+    ep_summary(ep, rows)
+    plot_e2(c, ep)
+    plot_e3(c, ep)
+    plot_e6(c, rows)
+    for r in RADII:
+        plot_e1(c, ep, r)
+        plot_e4(c, ep, r)
+        plot_e5(c, rows, r)
+    write_ep_csvs(c, ep, rows)
+    timer("event plane")
+    if args.ep_only:
+        return
     plot_c2(c)
     plot_r1(c)
     for mirror in (False, True):
