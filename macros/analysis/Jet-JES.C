@@ -1,5 +1,6 @@
 // -- utils
 #include "myUtils.C"
+#include "JetMatch.h"  // one-to-one truth-reco matching (shared with Jet-V2Overlay)
 
 // ====================================================================
 // Standard C++ Includes
@@ -426,15 +427,14 @@ class JetJES
 
   // per event buffers
   std::vector<TruthJet> m_truth_jets;
+  std::vector<size_t> m_truth_order;  // indices of m_truth_jets, in its order
   std::vector<bool> m_reco_used;
   // [truth jet index]: matched reco jet (-1: none), closest free reco jet when it was tried and its Delta R
-  std::vector<int> m_truth_match;
-  std::vector<int> m_truth_closest;
-  std::vector<double> m_truth_closest_dr;
-  // OHCal fraction templates: all truth jets by decreasing pT, reco jets taken, and per reco jet whether it is matched
+  JetMatch::Result m_match;
+  // OHCal fraction templates: all truth jets by decreasing pT, reco jets taken, and the match
   std::vector<size_t> m_frac_truth_order;
   std::vector<bool> m_frac_reco_used;
-  std::vector<bool> m_frac_reco_matched;
+  JetMatch::Result m_frac_result;
 
   // --- Private Helper Methods ---
   void setup_chain();
@@ -448,14 +448,10 @@ class JetJES
   std::pair<int, int> cent_range(size_t icent) const;
   std::optional<size_t> find_cent_bin(double cent) const;
   static std::optional<size_t> find_eta_bin(double eta, const RadiusConfig &rc);
-  static double delta_phi(double phi1, double phi2);
-  static double delta_r(double eta1, double phi1, double eta2, double phi2);
   // phi - psi folded to [0, pi/2] (Psi_2 has period pi), its bin, and the signed angle in [-pi/2, pi/2]
   static double fold_dphi(double phi, double psi) { return std::abs(signed_dphi(phi, psi)); }
   static double signed_dphi(double phi, double psi) { return std::remainder(phi - psi, std::numbers::pi); }
   static size_t dphi_bin(double dphi) { return std::min(static_cast<size_t>(dphi / m_dphi_max * m_num_dphi_bins), m_num_dphi_bins - 1); }
-  // closest reco jet not yet used to (eta, phi) and its Delta R; nullopt if every reco jet is used
-  static std::optional<std::pair<size_t, double>> closest_free_reco(double eta, double phi, const JetData &reco, const std::vector<bool> &used);
 
   void process_jets(size_t icent);
   void fill_ohcal_frac(size_t ir, size_t iue, size_t icent);
@@ -1038,22 +1034,6 @@ std::optional<size_t> JetJES::find_eta_bin(double eta, const RadiusConfig &rc)
   return static_cast<size_t>(std::distance(rc.eta_edges.begin() + 1, it));
 }
 
-// phi1 - phi2 in [-pi, pi)
-double JetJES::delta_phi(double phi1, double phi2)
-{
-  double dphi = std::fmod(phi1 - phi2 + std::numbers::pi, 2 * std::numbers::pi);
-  if (dphi < 0)
-  {
-    dphi += 2 * std::numbers::pi;
-  }
-  return dphi - std::numbers::pi;
-}
-
-double JetJES::delta_r(double eta1, double phi1, double eta2, double phi2)
-{
-  return std::hypot(eta1 - eta2, delta_phi(phi1, phi2));
-}
-
 void JetJES::process_jets(size_t icent)
 {
   const auto &ed = m_event_data;
@@ -1128,12 +1108,9 @@ void JetJES::process_jets(size_t icent)
         continue;
       }
 
-      // one to one matching: closest reco jet not yet matched to a higher pT truth jet.
+      // one to one matching: closest reco jet not yet matched to a higher pT truth jet (JetMatch::match).
       // Jets with E <= 0 are not analysis jets (Jet-Anav3 v2/v3), so they are marked used and never matched
       m_reco_used.assign(reco.pt->size(), false);
-      m_truth_match.assign(truth.pt->size(), -1);
-      m_truth_closest.assign(truth.pt->size(), -1);
-      m_truth_closest_dr.assign(truth.pt->size(), -1);
       for (size_t jdx = 0; jdx < reco.pt->size(); ++jdx)
       {
         if (reco.e->at(jdx) <= 0)
@@ -1154,31 +1131,32 @@ void JetJES::process_jets(size_t icent)
         }
       }
 
+      m_truth_order.clear();
+      for (const auto &tj : m_truth_jets)
+      {
+        m_truth_order.push_back(tj.idx);
+      }
+      JetMatch::match(m_truth_order, *truth.eta, *truth.phi, *reco.eta, *reco.phi, dr_max, m_reco_used, m_match);
+
       for (const auto &[idx, ieta] : m_truth_jets)
       {
         double pt_truth = truth.pt->at(idx);
         double eta_truth = truth.eta->at(idx);
         double phi_truth = truth.phi->at(idx);
 
-        auto closest = closest_free_reco(eta_truth, phi_truth, reco, m_reco_used);
-        if (!closest)
+        // closest free reco jet (before the Delta R cut)
+        if (m_match.closest[idx] < 0)
         {
           continue;
         }
-        const auto [best_idx, dr_best] = *closest;
-        const std::optional<size_t> best = best_idx;
+        h.h2DeltaR->Fill(pt_truth, m_match.closest_dr[idx]);
 
-        h.h2DeltaR->Fill(pt_truth, dr_best);
-        m_truth_closest[idx] = static_cast<int>(*best);
-        m_truth_closest_dr[idx] = dr_best;
-
-        if (dr_best >= dr_max)
+        if (m_match.match[idx] < 0)
         {
           continue;
         }
+        const std::optional<size_t> best = static_cast<size_t>(m_match.match[idx]);
 
-        m_reco_used[*best] = true;
-        m_truth_match[idx] = static_cast<int>(*best);
         if (m_has_truth_vertex)
         {
           h.h2TruthMatchedDz[ieta]->Fill(pt_truth, ed.zvtx - ed.zvtx_truth);
@@ -1198,7 +1176,7 @@ void JetJES::process_jets(size_t icent)
           h.h2RespDPhi_calib[ia][idphi][icent]->Fill(pt_truth, reco.pt_calib->at(*best) / pt_truth);
           if (pt_truth >= m_dphi_shift_pt_min)
           {
-            h.h2DPhiShift[ia][icent]->Fill(dphi_signed, delta_phi(reco.phi->at(*best), phi_truth));
+            h.h2DPhiShift[ia][icent]->Fill(dphi_signed, JetMatch::delta_phi(reco.phi->at(*best), phi_truth));
           }
         }
       }
@@ -1214,30 +1192,6 @@ void JetJES::process_jets(size_t icent)
       }
     }
   }
-}
-
-std::optional<std::pair<size_t, double>> JetJES::closest_free_reco(double eta, double phi, const JetData &reco, const std::vector<bool> &used)
-{
-  double dr_best = std::numeric_limits<double>::max();
-  std::optional<size_t> best;
-  for (size_t jdx = 0; jdx < reco.pt->size(); ++jdx)
-  {
-    if (used[jdx])
-    {
-      continue;
-    }
-    double dr = delta_r(eta, phi, reco.eta->at(jdx), reco.phi->at(jdx));
-    if (dr < dr_best)
-    {
-      dr_best = dr;
-      best = jdx;
-    }
-  }
-  if (!best)
-  {
-    return std::nullopt;
-  }
-  return std::make_pair(*best, dr_best);
 }
 
 // OHCal fraction templates: x vs reco raw pT of the reco jets passing the data jet cuts (E > 0, |eta| < eta_max, x
@@ -1260,7 +1214,6 @@ void JetJES::fill_ohcal_frac(size_t ir, size_t iue, size_t icent)
 
   // E <= 0 jets are not analysis jets: never matched
   m_frac_reco_used.assign(n_reco, false);
-  m_frac_reco_matched.assign(n_reco, false);
   for (size_t jdx = 0; jdx < n_reco; ++jdx)
   {
     m_frac_reco_used[jdx] = reco.e->at(jdx) <= 0;
@@ -1274,20 +1227,12 @@ void JetJES::fill_ohcal_frac(size_t ir, size_t iue, size_t icent)
     std::ranges::sort(m_frac_truth_order, [&](size_t a, size_t b)
                       { return truth.pt->at(a) > truth.pt->at(b); });
 
-    const double dr_max = m_match_radius_frac * rc.radius;
-    for (size_t idx : m_frac_truth_order)
-    {
-      auto closest = closest_free_reco(truth.eta->at(idx), truth.phi->at(idx), reco, m_frac_reco_used);
-      if (closest && closest->second < dr_max)
-      {
-        m_frac_reco_used[closest->first] = true;
-        m_frac_reco_matched[closest->first] = true;
-      }
-    }
+    JetMatch::match(m_frac_truth_order, *truth.eta, *truth.phi, *reco.eta, *reco.phi, m_match_radius_frac * rc.radius, m_frac_reco_used,
+                    m_frac_result);
   }
   // index into m_frac_match: matched 0 / unmatched 1, or incl 0
   auto match_index = [&](size_t jdx) -> size_t
-  { return (!m_has_truth || m_frac_reco_matched[jdx]) ? 0 : 1; };
+  { return (!m_has_truth || m_frac_result.reco_match[jdx] >= 0) ? 0 : 1; };
 
   // as Jet-Dijet: the leading jet is picked among the jets passing the cuts, then skipped if its x is not finite
   std::optional<size_t> lead;
@@ -1347,7 +1292,7 @@ void JetJES::dump_failed_matches(size_t ir, size_t iue)
   std::vector<size_t> failed;
   for (const auto &[idx, ieta] : m_truth_jets)
   {
-    if (m_truth_match[idx] < 0 && truth.pt->at(idx) >= m_dump_pt_min)
+    if (m_match.match[idx] < 0 && truth.pt->at(idx) >= m_dump_pt_min)
     {
       failed.push_back(idx);
     }
@@ -1387,13 +1332,13 @@ void JetJES::dump_failed_matches(size_t ir, size_t iue)
     {
       match = "-";
     }
-    else if (m_truth_match[i] >= 0)
+    else if (m_match.match[i] >= 0)
     {
-      match = std::format("reco {} (dR {:.3f})", m_truth_match[i], m_truth_closest_dr[i]);
+      match = std::format("reco {} (dR {:.3f})", m_match.match[i], m_match.closest_dr[i]);
     }
-    else if (m_truth_closest[i] >= 0)
+    else if (m_match.closest[i] >= 0)
     {
-      match = std::format("UNMATCHED (closest free reco {}, dR {:.3f})", m_truth_closest[i], m_truth_closest_dr[i]);
+      match = std::format("UNMATCHED (closest free reco {}, dR {:.3f})", m_match.closest[i], m_match.closest_dr[i]);
     }
     else
     {
@@ -1404,11 +1349,11 @@ void JetJES::dump_failed_matches(size_t ir, size_t iue)
 
   // matched truth jet of each reco jet
   std::vector<int> owner(reco.pt->size(), -1);
-  for (size_t i = 0; i < m_truth_match.size(); ++i)
+  for (size_t i = 0; i < m_match.match.size(); ++i)
   {
-    if (m_truth_match[i] >= 0)
+    if (m_match.match[i] >= 0)
     {
-      owner[static_cast<size_t>(m_truth_match[i])] = static_cast<int>(i);
+      owner[static_cast<size_t>(m_match.match[i])] = static_cast<int>(i);
     }
   }
 
@@ -1426,12 +1371,12 @@ void JetJES::dump_failed_matches(size_t ir, size_t iue)
       order[j] = j;
     }
     std::ranges::sort(order, [&](size_t a, size_t b)
-                      { return delta_r(eta_t, phi_t, reco.eta->at(a), reco.phi->at(a)) < delta_r(eta_t, phi_t, reco.eta->at(b), reco.phi->at(b)); });
+                      { return JetMatch::delta_r(eta_t, phi_t, reco.eta->at(a), reco.phi->at(a)) < JetMatch::delta_r(eta_t, phi_t, reco.eta->at(b), reco.phi->at(b)); });
 
     for (size_t j : order)
     {
       double deta = reco.eta->at(j) - eta_t;
-      double dphi = delta_phi(reco.phi->at(j), phi_t);
+      double dphi = JetMatch::delta_phi(reco.phi->at(j), phi_t);
       std::string matched = reco.e->at(j) <= 0 ? "E <= 0 (not an analysis jet)" : (owner[j] >= 0 ? std::format("truth {}", owner[j]) : "-");
       out << std::format("    {:>3} {:>8.2f} {:>9.2f} {:>7.3f} {:>7.3f} {:>8.2f} {:>7.3f} {:>7.3f} {:>7.3f}  {}\n", j, reco.pt->at(j), reco.pt_calib->at(j), reco.eta->at(j), reco.phi->at(j), reco.e->at(j), deta, dphi, std::hypot(deta, dphi), matched);
     }
