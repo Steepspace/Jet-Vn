@@ -29,6 +29,13 @@
 // Jet timing (with both timing files, as Jet-V2, tasks/jet-dijet-timing-iter.md): t_corr = t - t0 - f(clamp(x)); the
 // in-time jets fill copies of the jet hists (_tw). The cones have no time.
 //
+// Cones vs the event plane (tasks/jet-v2-bias.md, Step 1; selected events only): Delta phi = |phi_cone - Psi_2| folded
+// into [0, pi/2], with Psi_2 = atan2(qy, qx) / 2 of the flattened n = 2 Q of the sEPD North+South (qx_NS: the plane of
+// the iter flow subtraction), and of each arm (qx_S, qx_N) as a cross-check. <cone pT> vs (centrality, Delta phi) for
+// the subtracted cone (the modulation left after the flow subtraction) and the unsubtracted cone (the full UE
+// modulation), and the subtracted cone pT vs Delta phi per 10 % class (the width and the tails in- vs out-of-plane).
+// Events whose NS Q is missing or not finite fill none of these (hPsiNSBadCent); the selection is unchanged.
+//
 // One output file per input (a job chunk of one run): all hists merge with hadd.
 
 // -- utils
@@ -63,6 +70,7 @@
 #include <TH1.h>
 #include <TH2.h>
 #include <TProfile.h>
+#include <TProfile2D.h>
 #include <TROOT.h>
 
 // ====================================================================
@@ -128,6 +136,13 @@ class JetRCone
   static constexpr double m_eta_axis = 1;
   static constexpr int m_bins_phi = 64;
 
+  // Cones vs the event plane: Delta phi = |phi_cone - Psi_2| folded into [0, pi/2]
+  static constexpr int m_bins_dphi = 16;
+  static constexpr double m_dphi_high = std::numbers::pi / 2;
+  // 10 % centrality classes of the cone pT vs Delta phi distributions
+  static constexpr size_t m_n_cent10 = 6;
+  static constexpr double m_cent10_width = 10;
+
   // 20 % centrality classes of the raw vs calibrated pT map
   static constexpr std::array<double, 4> m_qa_cent_edges = {0, 20, 40, 60};
   static constexpr size_t m_n_qa_cent = m_qa_cent_edges.size() - 1;
@@ -142,6 +157,16 @@ class JetRCone
   static constexpr size_t N_ARMS = 2;
   static constexpr std::array<const char *, N_ARMS> m_arm_tag = {"S", "N"};
   static constexpr size_t m_q_index_n2 = 0;
+
+  // Event planes of the cone vs Psi_2 hists: North+South (the plane of the iter subtraction), South, North
+  enum Plane : std::uint8_t
+  {
+    PLANE_NS,
+    PLANE_S,
+    PLANE_N,
+    N_PLANES
+  };
+  static constexpr std::array<const char *, N_PLANES> m_plane_tag = {"NS", "S", "N"};
 
   // ep_status of GlobalQA
   static constexpr int m_ep_calibrated = 0;
@@ -204,6 +229,8 @@ class JetRCone
     std::array<std::vector<float> *, N_ARMS> qy_rec{};
     std::array<std::vector<float> *, N_ARMS> qx_raw{};
     std::array<std::vector<float> *, N_ARMS> qy_raw{};
+    std::vector<float> *qx_NS{nullptr};  // flattened North+South Q (the plane of the iter subtraction)
+    std::vector<float> *qy_NS{nullptr};
     std::array<JetData, m_n_radii> jets{};
     std::array<ConeData, m_n_radii> cones{};
   };
@@ -225,6 +252,11 @@ class JetRCone
     TH2 *h2ConeEtaPhi{nullptr};
     // Selected events: raw vs calibrated jet pT per 20 % class
     std::array<TH2 *, m_n_qa_cent> h2JetCalibRawPt{};
+    // Selected events, cones in the acceptance vs Psi_2 [plane]: <cone pT> vs (centrality, Delta phi), subtracted and
+    // unsubtracted; subtracted cone pT vs Delta phi (NS plane) per 10 % class
+    std::array<TProfile2D *, N_PLANES> p2ConeSubPtDphi{};
+    std::array<TProfile2D *, N_PLANES> p2ConeUnsubPtDphi{};
+    std::array<TH2 *, m_n_cent10> h2ConeSubPtDphi{};
   };
 
   enum EventBin : std::uint8_t
@@ -262,6 +294,7 @@ class JetRCone
   TH2 *m_h2EPStatusCent{nullptr};
   TH1 *m_hFlowFailCent{nullptr};
   TH2 *m_h2CaloV2Cent{nullptr};  // no flow failure, before the calo v2 cut
+  TH1 *m_hPsiNSBadCent{nullptr};  // selected events without a finite NS Q: no cone vs Psi_2 entries
 
   std::array<RadiusHists, m_n_radii> m_hists{};
 
@@ -273,8 +306,10 @@ class JetRCone
   void init_hists();
   bool check_CaloMBD() const;
   bool q_finite() const;
+  std::array<double, N_PLANES> event_planes(bool &ok) const;
+  static double fold_dphi(double phi, double psi);
   void check_run() const;
-  void fill_cone(size_t ir, EvClass cls);
+  void fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLANES> *psi);
   void fill_jets(size_t ir, EvClass cls);
   bool pass_jet(const JetData &jd, size_t j, size_t ir) const;
   void process_events();
@@ -365,6 +400,9 @@ void JetRCone::setup_chain()
     enable(std::format("qy_raw_{}", a), &ed.qy_raw[ia]);
   }
 
+  enable("qx_NS", &ed.qx_NS);
+  enable("qy_NS", &ed.qy_NS);
+
   for (size_t ir = 0; ir < m_n_radii; ++ir)
   {
     const char *r = m_radius_tag[ir];
@@ -444,6 +482,8 @@ void JetRCone::init_hists()
     m_h2EPStatusCent->GetYaxis()->SetBinLabel(static_cast<int>(i) + 1, status_labels[i]);
   }
   m_hFlowFailCent = book<TH1D>("hFlowFailCent", std::format("Flow-Failure Events; {}; Events", cent_axis).c_str(), m_bins_cent, m_cent_low, m_cent_high);
+  m_hPsiNSBadCent = book<TH1D>("hPsiNSBadCent", std::format("Selected Events Without a Finite NS Q (No Cone vs #Psi_{{2}} Entries); {}; Events", cent_axis).c_str(),
+                               m_bins_cent, m_cent_low, m_cent_high);
   m_h2CaloV2Cent = book<TH2D>("h2CaloV2Cent", std::format("No Flow Failure, Before the Calo v_{{2}} Cut; {}; Calo v_{{2}} (iter)", cent_axis).c_str(),
                               m_bins_cent, m_cent_low, m_cent_high, 200, -1, 1);
 
@@ -498,6 +538,27 @@ void JetRCone::init_hists()
                                          std::format("Jets, {}, {:.0f}-{:.0f}%; Calibrated Jet p_{{T}} [GeV]; Jet {}", sel, lo, hi, pt_axis).c_str(),
                                          m_bins_pt_calib, m_pt_calib_low, m_pt_calib_high, m_bins_pt_raw_map, m_pt_raw_map_low, m_pt_raw_map_high);
     }
+
+    const std::string dphi_axis = "|#phi_{cone} - #Psi_{2}| (folded) [rad]";
+    for (size_t ip = 0; ip < N_PLANES; ++ip)
+    {
+      const char *pl = m_plane_tag[ip];
+      const std::string plab = std::format("{}, #Psi_{{2}} of sEPD {}", sel, pl);
+      h.p2ConeSubPtDphi[ip] = book<TProfile2D>(std::format("p2ConeSubPtDphi_{}_{}", r, pl),
+                                               std::format("{}; {}; {}; #LTCone {}#GT", plab, cent_axis, dphi_axis, pt_axis).c_str(),
+                                               m_bins_cent, m_cent_low, m_cent_high, m_bins_dphi, 0, m_dphi_high);
+      h.p2ConeUnsubPtDphi[ip] = book<TProfile2D>(std::format("p2ConeUnsubPtDphi_{}_{}", r, pl),
+                                                 std::format("{}; {}; {}; #LTCone p_{{T}} (no UE subtraction)#GT [GeV]", plab, cent_axis, dphi_axis).c_str(),
+                                                 m_bins_cent, m_cent_low, m_cent_high, m_bins_dphi, 0, m_dphi_high);
+    }
+    for (size_t ic = 0; ic < m_n_cent10; ++ic)
+    {
+      const double lo = m_cent10_width * static_cast<double>(ic);
+      const double hi = lo + m_cent10_width;
+      h.h2ConeSubPtDphi[ic] = book<TH2D>(std::format("h2ConeSubPtDphi_{}_cent{:.0f}_{:.0f}", r, lo, hi),
+                                         std::format("{}, #Psi_{{2}} of sEPD NS, {:.0f}-{:.0f}%; {}; Cone {}", sel, lo, hi, dphi_axis, pt_axis).c_str(),
+                                         m_bins_dphi, 0, m_dphi_high, m_bins_pt, m_pt_low, m_pt_high);
+    }
   }
 
   std::cout << std::format("Booked {} histograms\n", m_hists_all.size());
@@ -528,6 +589,30 @@ bool JetRCone::q_finite() const
   return true;
 }
 
+// Psi_2 of the NS, S and N planes (flattened n = 2 Q); ok = false when the NS Q is missing or not finite (the arms are
+// checked by q_finite before)
+std::array<double, JetRCone::N_PLANES> JetRCone::event_planes(bool &ok) const
+{
+  const auto &ed = m_event_data;
+  std::array<double, N_PLANES> psi{};
+  ok = ed.qx_NS != nullptr && ed.qy_NS != nullptr && ed.qx_NS->size() > m_q_index_n2 && ed.qy_NS->size() > m_q_index_n2 &&
+       std::isfinite((*ed.qx_NS)[m_q_index_n2]) && std::isfinite((*ed.qy_NS)[m_q_index_n2]);
+  if (!ok)
+  {
+    return psi;
+  }
+  psi[PLANE_NS] = std::atan2((*ed.qy_NS)[m_q_index_n2], (*ed.qx_NS)[m_q_index_n2]) / 2;
+  psi[PLANE_S] = std::atan2((*ed.qy[0])[m_q_index_n2], (*ed.qx[0])[m_q_index_n2]) / 2;
+  psi[PLANE_N] = std::atan2((*ed.qy[1])[m_q_index_n2], (*ed.qx[1])[m_q_index_n2]) / 2;
+  return psi;
+}
+
+// |phi - psi| folded into [0, pi/2] (the n = 2 symmetry)
+double JetRCone::fold_dphi(double phi, double psi)
+{
+  return std::abs(std::remainder(phi - psi, std::numbers::pi));
+}
+
 // The Calo-MBD file must belong to the run of the trees (checked when its name is <run>.root, as the event_qa files are)
 void JetRCone::check_run() const
 {
@@ -543,7 +628,7 @@ void JetRCone::check_run() const
 }
 
 // The cone of one radius, and the width of the allowed cone-centre range of the event
-void JetRCone::fill_cone(size_t ir, EvClass cls)
+void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLANES> *psi)
 {
   const auto &ed = m_event_data;
   const ConeData &cd = ed.cones[ir];
@@ -580,6 +665,17 @@ void JetRCone::fill_cone(size_t ir, EvClass cls)
   {
     h.pConeBkgPt->Fill(cent, cd.pt - cd.pt_sub);
     h.h2ConeEtaPhi->Fill(cd.eta, cd.phi);
+    if (psi != nullptr)
+    {
+      for (size_t ip = 0; ip < N_PLANES; ++ip)
+      {
+        const double dphi = fold_dphi(cd.phi, (*psi)[ip]);
+        h.p2ConeSubPtDphi[ip]->Fill(cent, dphi, cd.pt_sub);
+        h.p2ConeUnsubPtDphi[ip]->Fill(cent, dphi, cd.pt);
+      }
+      const auto ic = static_cast<size_t>(cent / m_cent10_width);  // cent in [0, 60)
+      h.h2ConeSubPtDphi[ic]->Fill(fold_dphi(cd.phi, (*psi)[PLANE_NS]), cd.pt_sub);
+    }
   }
 }
 
@@ -697,9 +793,16 @@ void JetRCone::process_events()
     }
     m_hCentrality[cls]->Fill(cent);
 
+    bool psi_ok = false;
+    const auto psi = event_planes(psi_ok);
+    if (cls == SEL && !psi_ok)
+    {
+      m_hPsiNSBadCent->Fill(cent);
+    }
+
     for (size_t ir = 0; ir < m_n_radii; ++ir)
     {
-      fill_cone(ir, cls);
+      fill_cone(ir, cls, psi_ok ? &psi : nullptr);
       fill_jets(ir, cls);
     }
   }
