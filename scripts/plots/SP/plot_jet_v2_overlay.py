@@ -29,6 +29,18 @@ of one event (one Q) and the reference flow are included.
 Comparisons: the data in-time iter v2 (csv/v2.csv of plot_jet_v2.py) and the Step 1 random-cone prediction
 (csv/v2_bias_prediction.csv of plot_jet_rcone.py).
 
+Truth composition: the bias at fixed reco pT depends on which truth jets make up the window. The data's spectrum
+(csv/timing_kept.csv of plot_jet_v2.py) is much steeper than the PYTHIA matched jets' (local slope n = 12-15 against 6-9
+for R = 0.2, 0-20%, 15-30 GeV), while the overlay's unmatched jets (the data event's own jets) have the data's slope. A
+power-law truth weight (pT_truth / 20 GeV)^-dn cannot reach it (the fit runs to its bound; with a free scale below 10 GeV
+the fit puts every jet there and still fails in 0-40%), so no fit is used. Instead, from the class maps p2uQopp_re_*
+(reco x truth pT, matched jets), the bias is split by truth selection: truth pT >= 10 GeV, < 10 GeV (reco pT mostly UE;
+the Jet10 sample is incomplete there, so only the v2 of these jets is used, not their yield), and the PYTHIA sum. The mix
+of the two with the data's flow - no flow difference (a bias measured in data) sets the share f of truth < 10 GeV jets
+and the bias of that mix (v2 and gap linear in the jet shares; f clipped to [0, 1]). Also the bias vs reco - truth pT.
+The class maps have no 1% bins: the numerator over the jets is divided by the jet-weighted <1 / sqrt(reference flow)>
+of the class (checked: for all matched jets it gives the per-1% v2 back within 0.006 at 15-25 GeV).
+
 Outputs, under --output-dir:
   bias/O1_bias_<r>.png           v2 of the reco jets (all, matched, unmatched) vs pT window per 20% class, with the data
                                  v2 and the Step 1 prediction
@@ -37,7 +49,11 @@ Outputs, under --output-dir:
   truth/O4_truth_closure.png     truth-jet v2 with both Q, both radii
   qa/Q1_reference_flow.png       sqrt of the reference flow per 1% bin, data and data+MC sEPD
   qa/Q2_unmatched_fraction.png   share of unmatched reco jets vs pT window
+  composition/W1_spectrum_<r>.png       spectrum shapes and local slopes: data, overlay unmatched, matched by truth selection
+  composition/W2_bias_vs_ue_share.png   bias of the matched jets vs reco - truth pT (reco 15-30 GeV), iter and iternf
+  composition/O5_composition_<r>.png    bias and flow - no flow per truth selection and for the mix, vs the data
   csv/v2_overlay.csv             every v2 (kind, jet, Q, radius, match, pairing, class, window)
+  csv/v2_composition.csv         bias, no-flow v2 and gap per truth selection, the mix (f and its bias), the data
 """
 
 import argparse
@@ -49,6 +65,7 @@ import os
 import pickle
 import re
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -68,10 +85,11 @@ from plot_jet_jes_overlay import load_weights, XSEC_WIKI_OVERLAY   # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_v2 import PT_WINDOWS, prof_sums, title_bold, win_x   # noqa: E402
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 PROD = Path("/sphenix/user/anarde/sEPD-Study/jetV2Overlay/12-12-26")
 GEN_LIST = Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-02-26-overlay-72955-flow/test.list")
 DATA_V2_CSV = Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2/csv/v2.csv")
+DATA_SPEC_CSV = Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2/csv/timing_kept.csv")
 STEP1_CSV = Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_rcone/csv/v2_bias_prediction.csv")
 OUTPUT_DIR = Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2_overlay")
 RUN = 72955
@@ -92,6 +110,13 @@ RECO_PT_LO = 10                                            # reco calibrated pT 
 TRUTH_PT_LO = 0                                            # truth pT axis: 1 GeV bins from 0 GeV
 CENT20 = ((0, 20), (20, 40), (40, 60))
 WINDOWS = tuple(w for w in PT_WINDOWS if w[0] >= 15)       # 15-20 ... 50-60 GeV
+N_TRUTH = 100
+TRUTH_C = np.arange(N_TRUTH) + TRUTH_PT_LO + 0.5           # truth pT bin centres
+RECO_C = np.arange(90) + RECO_PT_LO + 0.5                  # reco pT bin centres
+TRUTH_LOW = 10.0                                           # GeV: truth jets below are mostly UE in the reco pT windows
+TRUTH_SEL = {"pythia": np.ones(N_TRUTH), "hi": (TRUTH_C >= TRUTH_LOW).astype(float), "lo": (TRUTH_C < TRUTH_LOW).astype(float)}
+DELTA_RECO = (15, 30)                                      # reco window of the bias vs reco - truth pT
+DELTA_BINS = ((-10, 0), (0, 3), (3, 6), (6, 9), (9, 12), (12, 16), (16, 25))
 
 COMBO_LABEL = {("iter", "qdata"): "Data sEPD plane and Q (bias only)",
                ("iteremb", "qemb"): "Data+MC sEPD plane and Q (as in data)",
@@ -138,6 +163,10 @@ def load_job(task):
                         for m in MATCHES:
                             sy, _, n = prof_sums(f[f"p2uQ{a}_re_{jet}_{q}_{r}_{h}_{m}"])
                             out[("reco", jet, q, r, h, a, m)] = w * np.stack([strip(sy), strip(n)])
+                # matched jets per 20% class vs (reco, truth pT): Sum w y, Sum w, Sum w^2 (unweighted fills per job)
+                for ci, cl in enumerate(CENT20):
+                    sy, _, n = prof_sums(f[f"p2uQopp_re_{jet}_{q}_{r}_cent_{cl[0]}_{cl[1]}"])
+                    out[("map", jet, q, r, ci)] = np.stack([w * strip(sy), w * strip(n), w * w * strip(n)])
         for q in QS:
             for r in RADII:
                 for h in HEMIS:
@@ -181,7 +210,8 @@ def jk(rows):
     """(value, error) from the jackknife rows (G + 1, ...): the full sample first, then leave-one-out."""
     full, loo = rows[0], rows[1:]
     g = len(loo)
-    with np.errstate(invalid="ignore"):
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
         err = np.sqrt((g - 1) / g * np.nansum((loo - np.nanmean(loo, axis=0)) ** 2, axis=0))
     return full, np.where(np.isfinite(full), err, np.nan)
 
@@ -225,6 +255,99 @@ class SPO:
         """(value, error) vs window, and the jackknife rows (G+1, n_win)."""
         rows = np.stack([self.v2(kind, key, cls, w, pairing, matches) for w in wins], axis=-1)
         return (*jk(rows), rows)
+
+    def inv_sqref(self, key, cls, win):
+        """Jet-weighted <1 / sqrt(reference flow)> of the matched reco jets of a class and window: (G+1,)."""
+        cnt = sum(self.T[("reco", *key, h, OPP[h], "matched")][:, 1, cls[0]:cls[1], wsl(win)].sum(-1) for h in HEMIS)
+        sq = self.sqref(key[1])[:, cls[0]:cls[1]]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return cdiv(np.nansum(np.where(cnt > 0, cnt / sq, 0.0), axis=-1), cnt.sum(-1))
+
+
+# Truth composition of the matched jets
+# ---------------------------------------------------------------------------------------------------------------------
+
+def wsl(win):
+    """Reco pT axis slice of a window."""
+    return slice(win[0] - RECO_PT_LO, win[1] - RECO_PT_LO)
+
+
+def read_data_spectrum(path):
+    """Data jets of the selected events per 20% class and pT window (plot_jet_v2.py):
+    {(jet, radius, cent_lo, cent_hi, pt_lo): {"all": n, "in_time": n}}."""
+    out = {}
+    if not path.exists():
+        print(f"Warning: no data spectrum CSV {path}")
+        return out
+    with path.open() as fh:
+        for row in csv.DictReader(fh):
+            if row["events"] == "selected":
+                out[(row["jet"], row["radius"], int(row["cent_lo"]), int(row["cent_hi"]), int(float(row["pt_lo"])))] = \
+                    {"all": float(row["n_all"]), "in_time": float(row["n_in_time"])}
+    return out
+
+
+class Composition:
+    """Matched-jet v2 from the class maps (reco x truth pT) for a truth selection, and the mix of truth < 10 and >= 10 GeV
+    jets whose flow - no flow difference is that of the data."""
+
+    def __init__(self, sp, data_v2, data_spec):
+        self.sp, self.data, self.spec_data = sp, data_v2, data_spec
+
+    def v2(self, key, ci, win, comp):
+        """(G+1,) v2 of the matched jets of a truth selection in a class and window."""
+        m = self.sp.T[("map", *key, ci)][:, :2, wsl(win)] * TRUTH_SEL[comp]
+        return cdiv(m[:, 0].sum((1, 2)), m[:, 1].sum((1, 2))) * self.sp.inv_sqref(key, CENT20[ci], win)
+
+    def gap(self, r, ci, win, comp):
+        """(G+1,) flow - no flow of a truth selection."""
+        return self.v2(("iter", "qdata", r), ci, win, comp) - self.v2(("iternf", "qdata", r), ci, win, comp)
+
+    def data_gap(self, r, ci, win):
+        cl = CENT20[ci]
+        a, b = self.data.get(("iter", r, cl[0], win[0])), self.data.get(("iternf", r, cl[0], win[0]))
+        return (np.nan, np.nan) if a is None or b is None else (a[0] - b[0], float(np.hypot(a[1], b[1])))
+
+    def mix(self, r, ci, win):
+        """The share f of truth < 10 GeV jets for which the overlay's flow - no flow is the data's, and the bias (iter x
+        data Q) of that mix. In jet shares the v2 and the gap of a mix are linear in f; f is clipped to [0, 1].
+        Returns (f, its error, unclipped f, bias, its error), the errors from the jackknife and the data gap error."""
+        key = ("iter", "qdata", r)
+        g_lo, g_hi = self.gap(r, ci, win, "lo"), self.gap(r, ci, win, "hi")
+        v_lo, v_hi = self.v2(key, ci, win, "lo"), self.v2(key, ci, win, "hi")
+        dg, dge = self.data_gap(r, ci, win)
+        f_raw = cdiv(dg - g_hi, g_lo - g_hi)
+        f = np.clip(f_raw, 0, 1)
+        b = (1 - f) * v_hi + f * v_lo
+        fv, fe = jk(f)
+        bv, be = jk(b)
+        inside = 0 < f_raw[0] < 1
+        fe_d = dge / abs(g_lo[0] - g_hi[0]) if inside else 0.0     # data gap error, only when f is not clipped
+        return fv, float(np.hypot(fe, fe_d)), f_raw[0], bv, float(np.hypot(be, abs(v_lo[0] - v_hi[0]) * fe_d))
+
+    def low_share(self, r, ci, win):
+        """Share of the PYTHIA matched iter jets of a window from truth jets below 10 GeV."""
+        m = self.sp.T[("map", "iter", "qdata", r, ci)][0, 1, wsl(win)].sum(0)
+        return float(m[TRUTH_SEL["lo"] > 0].sum() / m.sum())
+
+    def v2_delta(self, key, ci, dlo, dhi, reco=DELTA_RECO):
+        """(G+1,) v2 of the matched jets with reco - truth pT in [dlo, dhi), reco pT in a window."""
+        sl = wsl(reco)
+        delta = RECO_C[sl][:, None] - TRUTH_C[None, :]
+        m = self.sp.T[("map", *key, ci)][:, :2, sl] * ((delta >= dlo) & (delta < dhi))
+        return cdiv(m[:, 0].sum((1, 2)), m[:, 1].sum((1, 2))) * self.sp.inv_sqref(key, CENT20[ci], reco)
+
+    def spectra(self, r, ci, wins):
+        """Jets per window: data in time (n,), and the overlay jackknife rows (G+1, n) of the unmatched jets and of the
+        matched jets of each truth selection."""
+        cl = CENT20[ci]
+        out = {"data": np.array([self.spec_data.get(("iter", r, cl[0], cl[1], w[0]), {}).get("in_time", np.nan) for w in wins])}
+        out["unmatched"] = np.stack([sum(self.sp.T[("reco", "iter", "qdata", r, h, OPP[h], "unmatched")][:, 1, cl[0]:cl[1], wsl(w)].sum((1, 2))
+                                         for h in HEMIS) for w in wins], axis=-1)
+        m = self.sp.T[("map", "iter", "qdata", r, ci)]
+        for comp, sel in TRUTH_SEL.items():
+            out[comp] = np.stack([(m[:, 1, wsl(w)] * sel).sum((1, 2)) for w in wins], axis=-1)
+        return out
 
 
 def read_data_v2(path):
@@ -466,6 +589,191 @@ def plot_q2(c):
     plt.close(fig)
 
 
+COMP_STYLE = {"pythia": dict(color="black", fmt="o", mfc="none"), "hi": dict(color="#4daf4a", fmt="^"),
+              "lo": dict(color="#e41a1c", fmt="v", mfc="none"), "mix": dict(color="#ff7f00", fmt="s", markersize=12)}
+COMP_LABEL = {"pythia": "Overlay: PYTHIA spectrum", "hi": r"Overlay: truth $p_{T} \geq 10$ GeV only",
+              "lo": r"Overlay: truth $p_{T} < 10$ GeV only", "mix": "Overlay: mix with the data's flow - no flow"}
+COMP_LINES = [r"Truth $p_{T}$ < 10 GeV: the reco $p_{T}$", "is mostly UE (the Jet10 sample",
+              "is incomplete there: only these", "jets' v2 is used, not their yield)", "",
+              r"Mix: share $f$ of truth $< 10$ GeV", "jets for which flow - no flow is the",
+              "data's; bias = its iter v2"]
+
+
+def slopes(cnt, wins):
+    """Local slope n = -dln N / dln pT between adjacent windows (per-GeV yields at the window centres): (..., n_win - 1)."""
+    x = np.array([(w[0] + w[1]) / 2 for w in wins])
+    width = np.array([w[1] - w[0] for w in wins], dtype=float)
+    d = cnt / width
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.log(d[..., :-1] / d[..., 1:]) / np.log(x[1:] / x[:-1])
+
+
+def plot_w1(c, r):
+    """Spectrum shapes (normalized at 15-40 GeV) and local slopes: data in time, the overlay's unmatched jets (the data
+    event's own jets) and its matched jets by truth selection."""
+    x, xw = win_x(WINDOWS)
+    nfit = sum(1 for w in WINDOWS if w[1] <= 40)
+    xb = np.array([w[1] for w in WINDOWS[:-1]], dtype=float)             # slope between two windows: at their boundary
+    width = np.array([w[1] - w[0] for w in WINDOWS], dtype=float)
+    fig, axs = row_fig(2)
+    handles, labels = [], []
+    sty = {"data": dict(fmt="*", color="0.45", markersize=15), "unmatched": dict(color="#377eb8", fmt="D", mfc="none"),
+           **{k: COMP_STYLE[k] for k in ("pythia", "hi", "lo")}}
+    lab = {"data": "Data, in-time jets", "unmatched": "Overlay: unmatched (the data's own jets)",
+           **{k: COMP_LABEL[k].replace("Overlay: ", "Overlay matched: ") for k in ("pythia", "hi", "lo")}}
+    for j in range(len(CENT20)):
+        sp = c.comp.spectra(r, j, WINDOWS)
+        for i, (k, v) in enumerate(sp.items()):
+            off = (i - 2) * 0.35
+            if k == "data":
+                n = v / v[:nfit].sum() / width
+                h = draw(axs[0, j], x, n, np.sqrt(v) / v[:nfit].sum() / width, off=off, xerr=xw, clip=(0, np.inf), **sty[k])
+                s = slopes(v, WINDOWS)
+                se = np.sqrt(1 / v[:-1] + 1 / v[1:]) / np.log(np.array([(w[0] + w[1]) / 2 for w in WINDOWS])[1:] /
+                                                              np.array([(w[0] + w[1]) / 2 for w in WINDOWS])[:-1])
+            else:
+                nv, ne = jk(v / v[:, :nfit].sum(-1, keepdims=True) / width)
+                h = draw(axs[0, j], x, nv, ne, off=off, clip=(0, np.inf), **sty[k])
+                s, se = jk(slopes(v, WINDOWS))
+            draw(axs[1, j], xb, s, se, off=off, clip=(0, 25), **sty[k])
+            if j == 0:
+                handles.append(h)
+                labels.append(lab[k])
+        axs[0, j].set_yscale("log")
+    lines = [f"Jet spectrum shapes, R = {RADII[r]['r']:g}", *OVERLAY_LINES, "", "Normalized at 15-40 GeV",
+             "Bottom: local slope between", r"two windows, $n = -d\ln N / d\ln p_{T}$", "", "Jackknife errors"]
+    finish_row(fig, axs, ["Jets per GeV (normalized)", r"Local slope $n$"], [(1e-5, 0.6), (0, 25)], lines, handles, labels, r, fs=19)
+    save_fig(fig, c.out / f"composition/W1_spectrum_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_w2(c):
+    """Bias of the matched jets vs reco - truth pT (reco 15-30 GeV), iter and iternf, both radii."""
+    xc = np.array([(a + b) / 2 for a, b in DELTA_BINS])
+    xe = np.array([(b - a) / 2 for a, b in DELTA_BINS])
+    fig, axs = row_fig()
+    handles, labels = [], []
+    sty = {("r02", "iter"): dict(color="#e41a1c", fmt="o"), ("r02", "iternf"): dict(color="#e41a1c", fmt="o", mfc="none"),
+           ("r03", "iter"): dict(color="#377eb8", fmt="s"), ("r03", "iternf"): dict(color="#377eb8", fmt="s", mfc="none")}
+    for j in range(len(CENT20)):
+        for i, (r, jet) in enumerate(sty):
+            v, e = jk(np.stack([c.comp.v2_delta((jet, "qdata", r), j, a, b) for a, b in DELTA_BINS], axis=-1))
+            h = draw(axs[0, j], xc, v, e, off=(i - 1.5) * 0.4, xerr=xe if i == 0 else None, clip=(-0.2, 0.8), **sty[(r, jet)])
+            if j == 0:
+                handles.append(h)
+                labels.append(rf"$R = {RADII[r]['r']:g}$, {'flow subtraction' if jet == 'iter' else 'no flow subtraction'}")
+    lines = ["Bias vs the UE share of the jet", *OVERLAY_LINES, "", "Reco jets matched to a truth", "jet, data sEPD Q",
+             rf"Reco $p_{{T}}^{{\mathrm{{calib}}}}$ {DELTA_RECO[0]}-{DELTA_RECO[1]} GeV", *EVENT_LINES, "", "Jackknife errors"]
+    finish_row(fig, axs, [r"Jet $v_{2}\{\mathrm{SP}\}$"], [(-0.2, 0.8)], lines, handles, labels, fs=20)
+    for ax in axs[0]:
+        ax.set_xlim(DELTA_BINS[0][0], DELTA_BINS[-1][1])
+        ax.set_xticks([-5, 0, 5, 10, 15, 20])
+        ax.set_xlabel(r"$p_{T}^{\mathrm{calib}} - p_{T}^{\mathrm{truth}}$ [GeV]", fontsize=26)
+    save_fig(fig, c.out / "composition/W2_bias_vs_ue_share.png", c.save_pdf)
+    plt.close(fig)
+
+
+def plot_o5(c, r):
+    """Bias and flow - no flow of the matched jets per truth selection and for the mix with the data's gap, vs the data."""
+    wins = WINDOWS[:3]                                                   # 15-30 GeV: above, the overlay errors are too large
+    x, xw = win_x(wins)
+    fig, axs = row_fig(2)
+    handles, labels = [], []
+    for j, cl in enumerate(CENT20):
+        for i, comp in enumerate(("pythia", "hi", "lo")):
+            v, e = jk(np.stack([c.comp.v2(("iter", "qdata", r), j, w, comp) for w in wins], axis=-1))
+            g, ge = jk(np.stack([c.comp.gap(r, j, w, comp) for w in wins], axis=-1))
+            h = draw(axs[0, j], x, v, e, off=(i - 1.5) * 0.45, xerr=xw if i == 0 else None, clip=O3_YLIM[r][0], **COMP_STYLE[comp])
+            draw(axs[1, j], x, g, ge, off=(i - 1.5) * 0.45, clip=O3_YLIM[r][1], **COMP_STYLE[comp])
+            if j == 0:
+                handles.append(h)
+                labels.append(COMP_LABEL[comp])
+        mx = np.array([c.comp.mix(r, j, w) for w in wins])
+        inside = (mx[:, 2] > 0) & (mx[:, 2] < 1)
+        h = draw(axs[0, j], x[inside], mx[inside, 3], mx[inside, 4], off=0.45, clip=O3_YLIM[r][0], **COMP_STYLE["mix"])
+        hb = draw(axs[0, j], x[mx[:, 2] >= 1], mx[mx[:, 2] >= 1, 3], mx[mx[:, 2] >= 1, 4], off=0.45, clip=O3_YLIM[r][0],
+                  **{**COMP_STYLE["mix"], "mfc": "none"})
+        d = np.array([c.data.get(("iter", r, cl[0], w[0]), (np.nan, np.nan)) for w in wins])
+        h4 = draw(axs[0, j], x, d[:, 0], d[:, 1], off=0.9, clip=O3_YLIM[r][0], fmt="*", color="0.45", markersize=15)
+        dg = np.array([c.comp.data_gap(r, j, w) for w in wins])
+        draw(axs[1, j], x, dg[:, 0], dg[:, 1], off=0.9, clip=O3_YLIM[r][1], fmt="*", color="0.45", markersize=15)
+        for row, col in ((0, "v2_pred"), (1, "gap_pred")):
+            p = np.array([c.step1.get((r, cl[0], w[0]), {}).get(col, np.nan) for w in wins])
+            ok = np.isfinite(p)
+            h5, = axs[row, j].plot(x[ok], p[ok], "-", color="#984ea3", linewidth=2.5)
+        if j == 0:
+            handles += [h, hb, h4, h5]
+            labels += [COMP_LABEL["mix"], "Overlay: all truth < 10 GeV, data's flow -\nno flow still larger (lower bound)",
+                       "Data, in-time jets", "Step 1: random-cone prediction"]
+    lines = [f"Truth composition, R = {RADII[r]['r']:g}", *OVERLAY_LINES, "", "Reco jets matched to a truth", "jet, data sEPD Q",
+             *EVENT_LINES, "", *COMP_LINES, "", "Jackknife errors"]
+    finish_row(fig, axs, [r"Jet $v_{2}\{\mathrm{SP}\}$", r"Flow $-$ no flow"], O3_YLIM[r], lines, handles, labels, r, fs=19)
+    for ax in axs.flat:
+        ax.set_xlim(wins[0][0], wins[-1][1])
+        ax.set_xticks([15, 20, 25])
+    save_fig(fig, c.out / f"composition/O5_composition_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def write_comp_csv(c):
+    out = c.out / "csv"
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for r in RADII:
+        for ci, cl in enumerate(CENT20):
+            for w in WINDOWS:
+                base = {"radius": r, "cent_lo": cl[0], "cent_hi": cl[1], "pt_lo": w[0], "pt_hi": w[1]}
+                d = c.data.get(("iter", r, cl[0], w[0]), (np.nan, np.nan))
+                dg = c.comp.data_gap(r, ci, w)
+                for comp in TRUTH_SEL:
+                    v, e = jk(c.comp.v2(("iter", "qdata", r), ci, w, comp))
+                    vn, en = jk(c.comp.v2(("iternf", "qdata", r), ci, w, comp))
+                    g, ge = jk(c.comp.gap(r, ci, w, comp))
+                    rows.append({**base, "composition": comp, "f_low": float(comp == "lo") if comp != "pythia" else c.comp.low_share(r, ci, w),
+                                 "f_low_err": 0.0, "f_low_unclipped": np.nan, "v2_iter": v, "v2_iter_err": e, "v2_iternf": vn,
+                                 "v2_iternf_err": en, "gap": g, "gap_err": ge, "data_v2": d[0], "data_v2_err": d[1],
+                                 "data_gap": dg[0], "data_gap_err": dg[1]})
+                f, fe, fr, b, be = c.comp.mix(r, ci, w)
+                rows.append({**base, "composition": "mix", "f_low": f, "f_low_err": fe, "f_low_unclipped": fr, "v2_iter": b,
+                             "v2_iter_err": be, "v2_iternf": np.nan, "v2_iternf_err": np.nan, "gap": dg[0] if 0 < fr < 1 else np.nan,
+                             "gap_err": np.nan, "data_v2": d[0], "data_v2_err": d[1], "data_gap": dg[0], "data_gap_err": dg[1]})
+    with (out / "v2_composition.csv").open("w", newline="") as fh:
+        wr = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        wr.writeheader()
+        wr.writerows(rows)
+    print(f"Saved: {out / 'v2_composition.csv'}")
+
+
+def comp_summary(c):
+    print("Local slope n of the iter spectrum (15->20, 20->25, 25->30): data in time | overlay unmatched | matched PYTHIA:")
+    for r in RADII:
+        for ci, cl in enumerate(CENT20):
+            sp = c.comp.spectra(r, ci, WINDOWS[:4])
+            fmt = lambda s: " ".join(f"{x:5.1f}" for x in s)   # noqa: E731
+            print(f"  {r} {cl[0]:>2}-{cl[1]:<2}: {fmt(slopes(sp['data'], WINDOWS[:4]))} | {fmt(slopes(sp['unmatched'][0], WINDOWS[:4]))} | "
+                  f"{fmt(slopes(sp['pythia'][0], WINDOWS[:4]))}")
+    print("Map closure (all matched jets, class map) minus per-1% v2, iter x data Q, 15-20 / 20-25 / 25-30:")
+    for r in RADII:
+        for ci, cl in enumerate(CENT20):
+            vs, _, _ = c.sp.series("reco", ("iter", "qdata", r), cl, matches=("matched",), wins=WINDOWS[:3])
+            vm = [jk(c.comp.v2(("iter", "qdata", r), ci, w, "pythia"))[0] for w in WINDOWS[:3]]
+            print(f"  {r} {cl[0]:>2}-{cl[1]:<2}: " + " ".join(f"{a - b:+.4f}" for a, b in zip(vm, vs)))
+    print("Bias (iter x data Q) and flow - no flow by truth selection; mix with the data gap:")
+    for r in RADII:
+        for ci, cl in enumerate(CENT20):
+            for w in WINDOWS[:3]:
+                s = []
+                for comp in TRUTH_SEL:
+                    v, e = jk(c.comp.v2(("iter", "qdata", r), ci, w, comp))
+                    g, ge = jk(c.comp.gap(r, ci, w, comp))
+                    s.append(f"{comp} {v:+.3f}({e:.3f}) gap {g:+.3f}")
+                f, fe, fr, b, be = c.comp.mix(r, ci, w)
+                d = c.data.get(("iter", r, cl[0], w[0]), (np.nan, np.nan))[0]
+                print(f"  {r} {cl[0]:>2}-{cl[1]:<2} {w[0]:>2}-{w[1]:<2}: " + " | ".join(s) +
+                      f" | mix f {f:.2f}+-{fe:.2f} (raw {fr:+.2f}) bias {b:+.3f}+-{be:.3f} | data v2 {d:+.3f} gap {c.comp.data_gap(r, ci, w)[0]:+.3f}"
+                      f" | PYTHIA low share {c.comp.low_share(r, ci, w):.2f}")
+
+
 def write_csv(c):
     out = c.out / "csv"
     out.mkdir(parents=True, exist_ok=True)
@@ -510,8 +818,8 @@ def summary(c, chi):
 
 
 class Ctx:
-    def __init__(self, sp, out, save_pdf, data, step1):
-        self.sp, self.out, self.save_pdf, self.data, self.step1 = sp, out, save_pdf, data, step1
+    def __init__(self, sp, out, save_pdf, data, step1, comp):
+        self.sp, self.out, self.save_pdf, self.data, self.step1, self.comp = sp, out, save_pdf, data, step1, comp
 
 
 def main():
@@ -521,6 +829,9 @@ def main():
     parser.add_argument("-o", "--output-dir", type=Path, default=OUTPUT_DIR, help="Output directory (default: %(default)s)")
     parser.add_argument("--data-v2", type=Path, default=DATA_V2_CSV, help="Data v2 CSV of plot_jet_v2.py (default: %(default)s)")
     parser.add_argument("--step1", type=Path, default=STEP1_CSV, help="Step 1 prediction CSV of plot_jet_rcone.py (default: %(default)s)")
+    parser.add_argument("--data-spectrum", type=Path, default=DATA_SPEC_CSV,
+                        help="Data jets per class and pT window, timing_kept.csv of plot_jet_v2.py (default: %(default)s)")
+    parser.add_argument("--composition-only", action="store_true", help="Only the truth composition (W1, W2, O5, its CSV)")
     parser.add_argument("--groups", type=int, default=20, help="Jackknife groups of jobs (default: %(default)s)")
     parser.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel workers (default: %(default)s)")
     parser.add_argument("--save-pdf", action="store_true", help="Save PDF versions in addition to PNG")
@@ -554,16 +865,32 @@ def main():
             pickle.dump(grp, fh, protocol=pickle.HIGHEST_PROTOCOL)
         print(f"Saved the input cache {cache}")
 
-    c = Ctx(SPO(grp), args.output_dir, args.save_pdf, read_data_v2(args.data_v2), read_step1(args.step1))
+    sp = SPO(grp)
+    data = read_data_v2(args.data_v2)
+    c = Ctx(sp, args.output_dir, args.save_pdf, data, read_step1(args.step1),
+            Composition(sp, data, read_data_spectrum(args.data_spectrum)))
+    if args.composition_only:
+        comp_summary(c)
+        plot_w2(c)
+        for r in RADII:
+            plot_w1(c, r)
+            plot_o5(c, r)
+        write_comp_csv(c)
+        return
     chi = plot_o4(c)
     summary(c, chi)
+    comp_summary(c)
+    plot_w2(c)
     plot_q1(c)
     plot_q2(c)
     for r in RADII:
         plot_o1(c, r)
         plot_o2(c, r)
         plot_o3(c, r)
+        plot_w1(c, r)
+        plot_o5(c, r)
     write_csv(c)
+    write_comp_csv(c)
 
 
 if __name__ == "__main__":
