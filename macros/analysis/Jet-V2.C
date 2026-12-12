@@ -26,11 +26,18 @@
 // not finite are out of time. The in-time jets fill copies of the jet hists (_tw); the events are the same, so the
 // resolution term is shared.
 //
+// Partner tags (dijet check, tasks/jet-v2-bias.md Step 5; definitions in JetPartner.h), selected events: a jet is tagged
+// per dphi window (b2b, near, perp) and partner calibrated pT threshold (10, 15, 20 GeV) if another jet of the same type
+// and radius passing the jet cuts, with |deta| > 0.6, lies in the window. The tagged jets fill <Re(u Q_opp*)>
+// (opposite-side arm only) and counts; the in-time copies (_tw) need the jet and the partner in time. QA: |dphi| to
+// every other jet above each threshold with |deta| > 0.6 vs the jet's pT, per 20 % class (h2PairDphi_*).
+//
 // One output file per input (a job chunk of one run): all hists merge with hadd.
 
 // -- utils
 #include "myUtils.C"
 #include "JetEventSel.h"  // Calo-MBD cut, CSV, jet timing (shared with Jet-RCone)
+#include "JetPartner.h"   // partner tags of the dijet check (shared with Jet-V2Overlay)
 
 // ====================================================================
 // Standard C++ Includes
@@ -149,6 +156,10 @@ class JetV2
   };
   static constexpr std::array<const char *, N_HEMIS> m_hemi_tag = {"etapos", "etaneg"};
   static constexpr std::array<Arm, N_HEMIS> m_opp_arm = {SOUTH, NORTH};
+
+  // Partner tags (JetPartner.h)
+  static constexpr size_t N_TAGS = JetPartner::N_WINDOWS;
+  static constexpr size_t m_n_partner = JetPartner::n_pt_min;
 
   // ep_status of GlobalQA
   static constexpr int m_ep_calibrated = 0;
@@ -275,6 +286,22 @@ class JetV2
     // Timing QA (selected events, timing only): t_corr vs calibrated pT per 20 % class; jets with t_corr not finite
     std::array<TH2 *, m_n_qa_cent> h2TimeCorrPt{};
     TH1 *hTimeNaNPt{nullptr};
+    // Partner tags (selected events): [tag][threshold][hemisphere] <Re(u Q_opp*)> and counts; _tw: jet and partner in time
+    std::array<std::array<std::array<TProfile2D *, N_HEMIS>, m_n_partner>, N_TAGS> p2uQopp_re_tag{};
+    std::array<std::array<std::array<TH2 *, N_HEMIS>, m_n_partner>, N_TAGS> h2JetPtCent_tag{};
+    std::array<std::array<std::array<TProfile2D *, N_HEMIS>, m_n_partner>, N_TAGS> p2uQopp_re_tag_tw{};
+    std::array<std::array<std::array<TH2 *, N_HEMIS>, m_n_partner>, N_TAGS> h2JetPtCent_tag_tw{};
+    // Pair QA (selected events): |dphi| to every other jet above the threshold vs the jet's pT, [threshold][20 % class]
+    std::array<std::array<TH2 *, m_n_qa_cent>, m_n_partner> h2PairDphi{};
+    std::array<std::array<TH2 *, m_n_qa_cent>, m_n_partner> h2PairDphi_tw{};
+  };
+
+  // Per-event cache of the jets of one type and radius (fill_jets): passes the cuts, in time
+  struct JetFlags
+  {
+    std::vector<char> pass;     // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<char> in_time;  // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> t_corr; // NOLINT(misc-non-private-member-variables-in-classes)
   };
 
   enum EventBin : std::uint8_t
@@ -335,6 +362,7 @@ class JetV2
   TH2 *m_h2QSQN_re{nullptr};
 
   std::array<std::array<JetHists, m_n_radii>, N_JET_TYPES> m_jet_hists{};
+  JetFlags m_flags;
 
   std::map<std::string, std::unique_ptr<TH1>> m_hists_all;  // owns every hist, saved by name
 
@@ -350,6 +378,7 @@ class JetV2
   void fill_event();
   void fill_calo_v2_qa();
   void fill_jets(size_t it, size_t ir, EvClass cls);
+  void fill_partner_tags(size_t it, size_t ir, size_t j, size_t ih, double ux, double uy, int iqc);
   bool pass_jet(const JetData &jd, size_t j, size_t ir) const;
   double time_corr(size_t ir, const JetData &jd, size_t j) const;
   void process_events();
@@ -690,6 +719,46 @@ void JetV2::init_hists()
           h.h2DphiQw_tw[ip]->Sumw2();
         }
       }
+
+      // partner tags and the pair QA
+      for (size_t ip = 0; ip < m_n_partner; ++ip)
+      {
+        const std::string ptag = std::format("ptmin{}", edge_tag(JetPartner::pt_min[ip]));
+        for (size_t ig = 0; ig < N_TAGS; ++ig)
+        {
+          const std::string tlabel = std::format("{} partner p_{{T}} #geq {} GeV, |#Delta#eta| > {:g}", JetPartner::window_label[ig],
+                                                 edge_tag(JetPartner::pt_min[ip]), JetPartner::deta_min);
+          for (size_t ih = 0; ih < N_HEMIS; ++ih)
+          {
+            const char *hm = m_hemi_tag[ih];
+            const std::string label = std::format("{}, {}, {}", jet_label, ih == ETAPOS ? "#eta > 0" : "#eta #leq 0", tlabel);
+            const std::string re_label = std::format("#LTRe(u Q_{{2}}^{{{}*}})#GT", m_arm_tag[m_opp_arm[ih]]);
+            const std::string name = std::format("{}_{}_{}_{}", jt, hm, JetPartner::window_tag[ig], ptag);
+            h.p2uQopp_re_tag[ig][ip][ih] = jet_profile(std::format("p2uQopp_re_{}", name), label, re_label);
+            h.h2JetPtCent_tag[ig][ip][ih] = jet_count(std::format("h2JetPtCent_{}", name), label);
+            if (m_has_timing)
+            {
+              h.p2uQopp_re_tag_tw[ig][ip][ih] = jet_profile(std::format("p2uQopp_re_{}_tw", name), label + ", jet and partner in time", re_label);
+              h.h2JetPtCent_tag_tw[ig][ip][ih] = jet_count(std::format("h2JetPtCent_{}_tw", name), label + ", jet and partner in time");
+            }
+          }
+        }
+        for (size_t ic = 0; ic < m_n_qa_cent; ++ic)
+        {
+          const std::string ctag = std::format("cent_{}_{}", edge_tag(m_qa_cent_edges[ic]), edge_tag(m_qa_cent_edges[ic + 1]));
+          const std::string clabel = std::format("{}-{}%", edge_tag(m_qa_cent_edges[ic]), edge_tag(m_qa_cent_edges[ic + 1]));
+          const std::string title = std::format("{}, {}, pairs with an other jet of p_{{T}} #geq {} GeV, |#Delta#eta| > {:g}", jet_label, clabel,
+                                                edge_tag(JetPartner::pt_min[ip]), JetPartner::deta_min);
+          h.h2PairDphi[ip][ic] = book<TH2D>(std::format("h2PairDphi_{}_{}_{}", jt, ptag, ctag), std::format("{}; {}; |#Delta#phi|; Pairs", title, pt_axis).c_str(),
+                                            m_bins_pt, m_pt_low, m_pt_high, JetPartner::bins_pair_dphi, 0, std::numbers::pi);
+          if (m_has_timing)
+          {
+            h.h2PairDphi_tw[ip][ic] = book<TH2D>(std::format("h2PairDphi_{}_{}_{}_tw", jt, ptag, ctag),
+                                                 std::format("{}, both in time; {}; |#Delta#phi|; Pairs", title, pt_axis).c_str(), m_bins_pt, m_pt_low,
+                                                 m_pt_high, JetPartner::bins_pair_dphi, 0, std::numbers::pi);
+          }
+        }
+      }
     }
   }
 
@@ -824,9 +893,26 @@ void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
                                          m_event_data.run, m_event_data.event));
   }
 
+  // the cuts and the timing of every jet first: the partner tags need them for the other jets of the event
+  JetFlags &fl = m_flags;
+  fl.pass.assign(n_jets, 0);
+  fl.in_time.assign(n_jets, 0);
+  fl.t_corr.assign(n_jets, std::numeric_limits<double>::quiet_NaN());
   for (size_t j = 0; j < n_jets; ++j)
   {
-    if (!pass_jet(jd, j, ir))
+    fl.pass[j] = static_cast<char>(pass_jet(jd, j, ir));
+    if (fl.pass[j] && m_has_timing && cls != FFAIL)
+    {
+      // in time: t_corr finite and inside the window of the radius
+      const double tc = time_corr(ir, jd, j);
+      fl.t_corr[j] = tc;
+      fl.in_time[j] = static_cast<char>(std::isfinite(tc) && tc >= m_timing[ir].t_lo && tc <= m_timing[ir].t_hi);
+    }
+  }
+
+  for (size_t j = 0; j < n_jets; ++j)
+  {
+    if (!fl.pass[j])
     {
       continue;
     }
@@ -848,9 +934,8 @@ void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
       continue;
     }
 
-    // in time: t_corr finite and inside the window of the radius
-    const double tc = m_has_timing ? time_corr(ir, jd, j) : std::numeric_limits<double>::quiet_NaN();
-    const bool in_time = m_has_timing && std::isfinite(tc) && tc >= m_timing[ir].t_lo && tc <= m_timing[ir].t_hi;
+    const double tc = fl.t_corr[j];
+    const bool in_time = fl.in_time[j] != 0;
 
     if (cls == V2CUT)
     {
@@ -913,6 +998,8 @@ void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
       }
     }
 
+    fill_partner_tags(it, ir, j, ih, ux, uy, iqc);
+
     // QA distributions with the opposite-hemisphere arm
     const int ip = dist_pt_class(pt);
     if (ip >= 0)
@@ -930,6 +1017,61 @@ void JetV2::fill_jets(size_t it, size_t ir, EvClass cls)
         {
           h.h2DphiQw_tw[ipc]->Fill(cent, dphi, q_mag);
         }
+      }
+    }
+  }
+}
+
+// Partner tags of jet j (selected events, after fill_jets has set m_flags; JetPartner.h): the highest partner pT per
+// window, of all jets and of the in-time jets (j in time too); the jet fills the tag hists of every threshold its partner
+// passes. Also the pair QA.
+void JetV2::fill_partner_tags(size_t it, size_t ir, size_t j, size_t ih, double ux, double uy, int iqc)
+{
+  const JetData &jd = m_event_data.jets[it][ir];
+  JetHists &h = m_jet_hists[it][ir];
+  const JetFlags &fl = m_flags;
+  const double cent = m_event_data.centrality;
+  const double pt = (*jd.pt_calib)[j];
+
+  auto pair_qa = [&](const auto &hists, size_t k, double adphi)
+  {
+    if (iqc < 0)
+    {
+      return;
+    }
+    for (size_t ip = 0; ip < m_n_partner; ++ip)
+    {
+      if ((*jd.pt_calib)[k] >= JetPartner::pt_min[ip])
+      {
+        hists[ip][static_cast<size_t>(iqc)]->Fill(pt, adphi);
+      }
+    }
+  };
+  const auto best = JetPartner::best_partner(j, *jd.pt_calib, *jd.eta, *jd.phi, [&](size_t k) { return fl.pass[k] != 0; },
+                                             [&](size_t k, double adphi) { pair_qa(h.h2PairDphi, k, adphi); });
+  std::array<double, N_TAGS> best_tw{};
+  best_tw.fill(-1);
+  if (m_has_timing && fl.in_time[j] != 0)
+  {
+    best_tw = JetPartner::best_partner(j, *jd.pt_calib, *jd.eta, *jd.phi, [&](size_t k) { return fl.pass[k] != 0 && fl.in_time[k] != 0; },
+                                       [&](size_t k, double adphi) { pair_qa(h.h2PairDphi_tw, k, adphi); });
+  }
+
+  const QVec &q = m_q[m_opp_arm[ih]];
+  const double re = ux * q.x + uy * q.y;
+  for (size_t ig = 0; ig < N_TAGS; ++ig)
+  {
+    for (size_t ip = 0; ip < m_n_partner; ++ip)
+    {
+      if (best[ig] >= JetPartner::pt_min[ip])
+      {
+        h.p2uQopp_re_tag[ig][ip][ih]->Fill(cent, pt, re);
+        h.h2JetPtCent_tag[ig][ip][ih]->Fill(cent, pt);
+      }
+      if (best_tw[ig] >= JetPartner::pt_min[ip])
+      {
+        h.p2uQopp_re_tag_tw[ig][ip][ih]->Fill(cent, pt, re);
+        h.h2JetPtCent_tag_tw[ig][ip][ih]->Fill(cent, pt);
       }
     }
   }
