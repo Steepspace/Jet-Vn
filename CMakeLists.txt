@@ -99,6 +99,10 @@ target_link_libraries(Jet-Dijet PRIVATE ${STANDALONE_MACRO_LIBS})
 add_executable(Jet-V2 macros/analysis/Jet-V2.C)
 target_link_libraries(Jet-V2 PRIVATE ${STANDALONE_MACRO_LIBS})
 
+# --- Jet v2 bias in the data+MC overlay (scalar product, truth v2 = 0) ---
+add_executable(Jet-V2Overlay macros/analysis/Jet-V2Overlay.C)
+target_link_libraries(Jet-V2Overlay PRIVATE ${STANDALONE_MACRO_LIBS})
+
 # --- Jet random cones (fake jet fraction) ---
 add_executable(Jet-RCone macros/analysis/Jet-RCone.C)
 target_link_libraries(Jet-RCone PRIVATE ${STANDALONE_MACRO_LIBS})
