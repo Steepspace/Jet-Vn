@@ -13,6 +13,10 @@ from condor_utils.cli import get_common_parser, add_build_args
 # Jet20 is 12% low at 20-21 GeV and 2.5% low up to 25 GeV, Jet30 / Jet40 are 7-8% low in their first GeV.
 OVERLAY_WINDOWS = {"Jet12": (12.0, 25.0), "Jet20": (25.0, 31.0), "Jet30": (31.0, 41.0), "Jet40": (41.0, -1.0)}
 
+# Overlay embed_reboot Jet10 / Jet20 on data run 72955 (the current overlay, f4a_bkgsub/12-02-26-overlay-72955-flow):
+# the windows of the jetAna_JES/12-03-26-overlay-72955-flow production (the Jet10 / Jet20 boundary checked at 25 GeV)
+V2_OVERLAY_WINDOWS = {"Jet10": (10.0, 25.0), "Jet20": (25.0, -1.0)}
+
 # PYTHIA8 embedded in HIJING (MDC2 run 31, no Jet40): provisional windows at the nominal thresholds, to be set
 # from the luminosity normalized leading truth R=0.4 jet spectra (hMaxPtTruthR04_all, filled before any window).
 HIJING_WINDOWS = {"Jet10": (10.0, 20.0), "Jet20": (20.0, 30.0), "Jet30": (30.0, -1.0)}
@@ -82,6 +86,8 @@ def run_jet_jobs(args, version):
         for timing_file in (args.timing_corr_file, args.timing_window_file):
             if timing_file:
                 manager.add_file_to_check(timing_file)
+    elif version == "jetV2Overlay":
+        manager.add_file_to_check(args.calo_mbd_list)
     elif version == "jetJES":
         # MC without a data run (p+p, HIJING embedded, MB HIJING) has no Calo-MBD selection
         mc_only = args.pp or args.hijing or args.mb
@@ -92,6 +98,9 @@ def run_jet_jobs(args, version):
             manager.add_file_to_check(args.calo_mbd_list)
     manager.add_file_to_check(args.jetAna_macro)
     manager.add_file_to_check(args.jetAna_bin)
+    # every job of jetV2Overlay is one overlay pT-hat sample of a data run, as the overlay jetJES jobs
+    if version == "jetV2Overlay":
+        mc_only = False
 
     manager.validate_paths()
 
@@ -135,6 +144,15 @@ def run_jet_jobs(args, version):
         init_log['Calo v2 Max (both jet types)' if version == "jetV2" else 'Calo v2 Max (cones and jets)'] = args.calo_v2_max if args.calo_v2_max > 0 else "no cut"
         init_log['Timing Correction File'] = Path(args.timing_corr_file).resolve() if args.timing_corr_file else "Not Provided (no timing cut hists)"
         init_log['Timing Window File'] = Path(args.timing_window_file).resolve() if args.timing_window_file else "Not Provided (no timing cut hists)"
+    elif version == "jetV2Overlay":
+        # no jet pT cut in the binary: every stored jet (calibrated pT >= 10 GeV in the trees) is filled
+        del init_log['Jet pT Min']
+        init_log['Calo-MBD List'] = Path(args.calo_mbd_list).resolve()
+        init_log['Sigma Cut'] = args.sigma_cut
+        init_log['Calo v2 Max (iter, iteremb)'] = args.calo_v2_max if args.calo_v2_max > 0 else "no cut"
+        windows = {**V2_OVERLAY_WINDOWS, **dict(args.window or [])}
+        init_log['Lead Truth R=0.4 Jet pT Windows'] = ", ".join(
+            f"{sample}: [{lo}, {'inf' if hi < 0 else hi})" for sample, (lo, hi) in windows.items()) + " GeV"
     elif version == "jetJES":
         # the jet pT is not cut on, the response is filled for every matched truth jet
         del init_log['Jet pT Min']
@@ -176,16 +194,17 @@ def run_jet_jobs(args, version):
         run_trees[run_id].append(str(tree_path))
 
     # job groups: (run, chunk file tag, trees, extra jobs.list fields)
-    if version == "jetJES":
+    if version in ("jetJES", "jetV2Overlay"):
         # the overlay pT-hat samples share the data run number: split each run by sample,
         # every job gets the window of its sample and writes to its own sample directory.
         # p+p and HIJING MC trees have no data run (<sample>/tree/...): grouped by sample only, the sample is the tag
-        mc_tag = "pp" if args.pp else ("mb" if args.mb else "hijing")
+        is_pp, is_mb = getattr(args, "pp", False), getattr(args, "mb", False)
+        mc_tag = "pp" if is_pp else ("mb" if is_mb else "hijing")
         sample_trees = {}
         for run_id, trees in run_trees.items():
             for tree in trees:
                 # MB HIJING: a single sample, whatever the path
-                if args.mb:
+                if is_mb:
                     sample_trees.setdefault((mc_tag, MB_SAMPLE), []).append(tree)
                     continue
                 # overlay paths have /JetNN/, the p+p / HIJING MC paths /jetNN/
@@ -266,6 +285,9 @@ def run_jet_jobs(args, version):
     elif version == "jetJES":
         arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output $(lead_truth_pt_min) $(lead_truth_pt_max) {args.sigma_cut} $(sample) {jes_mode(args)} {args.dump_pt_min}"
         queue_arg = "input_tree_list,input_calo_mbd,lead_truth_pt_min,lead_truth_pt_max,sample from jobs.list"
+    elif version == "jetV2Overlay":
+        arguments = f"{manager.output_dir / Path(args.jetAna_bin).name} $(input_tree_list) $(input_calo_mbd) {manager.output_dir}/output $(lead_truth_pt_min) $(lead_truth_pt_max) {args.sigma_cut} $(sample) {args.calo_v2_max}"
+        queue_arg = "input_tree_list,input_calo_mbd,lead_truth_pt_min,lead_truth_pt_max,sample from jobs.list"
 
     sub_file_name = f"{manager.condor_script.stem}.sub"
     manager.write_submit_file(arguments=arguments, sub_file_name=sub_file_name)
@@ -285,6 +307,9 @@ def jetRCone_jobs(args):
 
 def jetJES_jobs(args):
     run_jet_jobs(args, "jetJES")
+
+def jetV2Overlay_jobs(args):
+    run_jet_jobs(args, "jetV2Overlay")
 
 def add_common_args(parser, name_suffix):
     parser.add_argument('-i', '--input-list', type=str, required=True, help='List of TTrees to analyze.')
@@ -376,3 +401,17 @@ def setup_jetAna_subparsers(subparsers):
     jetJES.add_argument('--sigma-cut', type=float, default=3.5, help='Calo-MBD consistency cut in sigma. Default: 3.5')
     jetJES.add_argument('--dump-pt-min', type=float, default=-1, help='Write every fiducial truth jet with pT >= this [GeV] that fails the matching, with the event\'s jets and vertices (z_MBD, z_truth if in the trees), to <sample>/Jet-JES_<input>_failed_matches.txt. Default: -1 (off).')
     jetJES.set_defaults(func=jetJES_jobs)
+
+    jetV2Overlay = subparsers.add_parser('jetV2Overlay', help='jetV2Overlay condor jobs (jet v2 bias in the data+MC overlay: scalar product of iter / iteremb / iternf jets with the data and data+MC sEPD Q, matched / unmatched; overlay trees made with --do-flow 3; tasks/jet-v2-bias.md Step 2).')
+    add_common_args(jetV2Overlay, "V2Overlay")
+    add_build_args(jetV2Overlay)
+    jetV2Overlay.add_argument('-i2', '--calo-mbd-list', '--event-qa-list', dest='calo_mbd_list', type=str, required=True, help='List of Calo-MBD / Event QA files (one <run>.root per data run).')
+    v2_windows_help = ", ".join(f"{s}={lo:g},{hi:g}" for s, (lo, hi) in V2_OVERLAY_WINDOWS.items())
+    jetV2Overlay.add_argument('--window', type=parse_window, action='append', metavar='SAMPLE=MIN,MAX', help=f'Leading truth R=0.4 jet pT window [MIN, MAX) GeV of a pT-hat sample (MAX < 0: no upper edge), overrides or adds to the defaults: {v2_windows_help}. Repeatable.')
+    jetV2Overlay.add_argument('--sigma-cut', type=float, default=3.5, help='Calo-MBD consistency cut in sigma. Default: 3.5')
+    jetV2Overlay.add_argument('--calo-v2-max', type=float, default=0.48, help='Skip events with |calo_v2_iter| or |calo_v2_iteremb| >= this. <= 0: no cut. Default: %(default)s')
+    # Jet-V2Overlay links only ROOT, so the worker needs no local install (--myinstall PATH still overrides)
+    jetV2Overlay.set_defaults(func=jetV2Overlay_jobs, myinstall='none')
+    for action in jetV2Overlay._actions:  # pylint: disable=protected-access
+        if action.dest == 'myinstall':
+            action.help = 'Local install directory sourced via setup_local.sh, or "none". Default: none (Jet-V2Overlay links only ROOT).'

@@ -60,15 +60,15 @@ python3 utils.py f4a -i files/run3auau/runs.list --calib files/calibrations.txt 
 
 ---
 
-## 4. Jet Analysis (`jetAnav3`, `jetDijet`, `jetV2`, `jetRCone`, `jetJES`)
-Runs the `Jet-Anav3` / `Jet-Dijet` / `Jet-V2` / `Jet-RCone` / `Jet-JES` binaries (`macros/analysis/`) over the TTree files produced by the `f4a` step. `jetV2` (jet v2 scalar product with the sEPD, `tasks/jet-v2-sp.md`) takes `-i2/--calo-mbd-list`, `--sigma-cut`, `--calo-v2-max` (default 0.48, both jet types) and the optional pair `--timing-corr-file` / `--timing-window-file` (the in-time `_tw` hists); it applies no jet pT cut (`-j` is ignored). `jetRCone` (random cones vs iter jets for the fake jet fraction, `tasks/jet-random-cone-fakes.md`; needs trees made with `f4a --do-rcone`) takes the same arguments as `jetV2`.
+## 4. Jet Analysis (`jetAnav3`, `jetDijet`, `jetV2`, `jetRCone`, `jetJES`, `jetV2Overlay`)
+Runs the `Jet-Anav3` / `Jet-Dijet` / `Jet-V2` / `Jet-RCone` / `Jet-JES` / `Jet-V2Overlay` binaries (`macros/analysis/`) over the TTree files produced by the `f4a` step. `jetV2` (jet v2 scalar product with the sEPD, `tasks/jet-v2-sp.md`) takes `-i2/--calo-mbd-list`, `--sigma-cut`, `--calo-v2-max` (default 0.48, both jet types) and the optional pair `--timing-corr-file` / `--timing-window-file` (the in-time `_tw` hists); it applies no jet pT cut (`-j` is ignored). `jetRCone` (random cones vs iter jets for the fake jet fraction, `tasks/jet-random-cone-fakes.md`; needs trees made with `f4a --do-rcone`) takes the same arguments as `jetV2`. `jetV2Overlay` (jet v2 bias in the data+MC overlay, `tasks/jet-v2-bias.md` Step 2; overlay trees made with `--do-flow 3`) groups the trees by pT-hat sample as the overlay `jetJES`, with the windows `Jet10=10,25` and `Jet20=25,-1` by default (`--window` overrides); it takes `-i2/--calo-mbd-list`, `--sigma-cut` and `--calo-v2-max` (iter and iteremb), and no timing.
 
 **Usage:**
 ```bash
 python3 utils.py jetAnav3 -i lists/f4a_trees.list -i2 lists/calo_mbd.list -o scratch/jetAnav3/ --jet-pt-min 10
 ```
 **What it does:**
-- Groups input TTrees by run ID to ensure no mixing across runs (`jetJES`: by pT-hat sample).
+- Groups input TTrees by run ID to ensure no mixing across runs (`jetJES`, `jetV2Overlay`: by pT-hat sample).
 - Splits the inputs into batches (default: 100 trees per job).
 - Matches inputs against the corresponding Calo-MBD selection files.
 - Submits Condor jobs to run the analysis binary.
