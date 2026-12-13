@@ -196,8 +196,9 @@ def cached(path, refresh, fn):
     return d
 
 
-def load_data(files, n_groups, n_jobs):
-    """The data runs summed into n_groups groups of consecutive runs with about equal selected events."""
+def load_data(files, n_groups, n_jobs, loader=load_run):
+    """The data runs summed into n_groups groups of consecutive runs with about equal selected events; loader(task) ->
+    (run, {key: array}) reads one run (default: the partner tags)."""
     tasks = [(run, files[run]) for run in sorted(files)]
     with concurrent.futures.ProcessPoolExecutor(max_workers=n_jobs) as ex:
         ev = dict(ex.map(read_events, tasks, chunksize=8))
@@ -205,7 +206,7 @@ def load_data(files, n_groups, n_jobs):
         groups = assign_groups(np.array([ev[run] for run in runs]), n_groups)
         gmap = dict(zip(runs, groups))
         grp = {}
-        for i, (run, d) in enumerate(ex.map(load_run, [(run, files[run]) for run in runs], chunksize=4)):
+        for i, (run, d) in enumerate(ex.map(loader, [(run, files[run]) for run in runs], chunksize=4)):
             if (i + 1) % 500 == 0:
                 print(f"  read {i + 1}/{len(runs)} runs")
             for k, v in d.items():
@@ -215,10 +216,10 @@ def load_data(files, n_groups, n_jobs):
     return {"runs": runs, "events": float(sum(ev[run] for run in runs)), "grp": grp}
 
 
-def load_overlay(tasks, n_groups, n_jobs):
+def load_overlay(tasks, n_groups, n_jobs, loader=load_job):
     grp = {}
     with concurrent.futures.ProcessPoolExecutor(max_workers=n_jobs) as ex:
-        for d, (_, g) in zip(ex.map(load_job, [t for t, _ in tasks], chunksize=4), tasks):
+        for d, (_, g) in zip(ex.map(loader, [t for t, _ in tasks], chunksize=4), tasks):
             for k, v in d.items():
                 if k not in grp:
                     grp[k] = np.zeros((n_groups,) + v.shape)
