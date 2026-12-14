@@ -138,8 +138,9 @@ class JetRCone
   static constexpr int m_bins_pt = 600;
   static constexpr double m_pt_low = -30;
   static constexpr double m_pt_high = 120;
-  // Unsubtracted cone pT: 0.5 GeV bins, 0 - 150 GeV
-  static constexpr int m_bins_pt_unsub = 300;
+  // Unsubtracted cone pT: 0.5 GeV bins, -30 - 150 GeV (negative tower sums in peripheral events; 0 - 150 until 12-14-26)
+  static constexpr int m_bins_pt_unsub = 360;
+  static constexpr double m_pt_unsub_low = -30;
   static constexpr double m_pt_unsub_high = 150;
   // Raw vs calibrated jet pT: calibrated 1 GeV bins 10 - 110 GeV, raw 0.5 GeV bins -10 - 110 GeV
   static constexpr int m_bins_pt_calib = 100;
@@ -672,7 +673,7 @@ void JetRCone::init_hists()
                                         m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
       h.h2ConeUnsubPtCent[k] = book<TH2D>(std::format("h2ConeUnsubPtCent_{}{}", r, sfx),
                                           std::format("Random Cones (Unsubtracted), {}; {}; Cone p_{{T}} (no UE subtraction) [GeV]", lab, cent_axis).c_str(),
-                                          m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_unsub, 0, m_pt_unsub_high);
+                                          m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_unsub, m_pt_unsub_low, m_pt_unsub_high);
       h.h2JetRawPtCent[k] = book<TH2D>(std::format("h2JetRawPtCent_{}{}", r, sfx),
                                        std::format("Jets, {}; {}; Jet {}", lab, cent_axis, pt_axis).c_str(),
                                        m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
