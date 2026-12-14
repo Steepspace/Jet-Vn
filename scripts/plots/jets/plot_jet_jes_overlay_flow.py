@@ -400,9 +400,9 @@ def pt_text(lo, hi):
     return rf"${lo} \leq p_{{T}}^{{\mathrm{{truth}}}} < {hi}$ GeV"
 
 
-def plot_dphi_methods(fits, mods, r_tag, angle, calib, pt, kind, methods, run, out_path, save_pdf):
+def plot_dphi_methods(fits, mods, r_tag, angle, calib, pt, kind, methods, run, out_path, save_pdf, ylim=None):
     """mu (kind "jes") or sigma / mu ("jer") vs Delta phi in one truth-pT bin (12 bins), one panel per method with the six
-    10% classes, with the a2 fits."""
+    10% classes, with the a2 fits. ylim: fixed y range (default: from the points); the y range used is returned."""
     hep.style.use("ATLAS")
     lo_e, hi_e = bin_edges_of(1)
     x, xerr = 0.5 * (lo_e + hi_e), 0.5 * (hi_e - lo_e)
@@ -427,7 +427,9 @@ def plot_dphi_methods(fits, mods, r_tag, angle, calib, pt, kind, methods, run, o
         ax.tick_params(labelbottom=True)
         ax.text(0.04, 0.96, METHODS[ue]["label"], transform=ax.transAxes, ha="left", va="top", fontsize=16)
         ax.legend(loc="lower left", frameon=False, fontsize=12, ncol=2, columnspacing=0.8, handletextpad=0.3)
-    axes[0].set_ylim(*y_range(ys, below=0.85, above=1.15))
+    if ylim is None:
+        ylim = y_range(ys, below=0.85, above=1.15)
+    axes[0].set_ylim(*ylim)
     axes[0].set_ylabel(JES_YLABEL if kind == "jes" else JER_YLABEL)
     r_jet = RADII[r_tag]
     # the info common to all panels only in the first one
@@ -437,6 +439,7 @@ def plot_dphi_methods(fits, mods, r_tag, angle, calib, pt, kind, methods, run, o
     plt.tight_layout()
     save_fig(fig, out_path, save_pdf)
     plt.close(fig)
+    return ylim
 
 
 def plot_dphi_grid(fits, mods, r_tag, angle, calib, pt_bin, kind, methods, run, out_path, save_pdf):
@@ -821,8 +824,13 @@ def run_group(task):
                 n += 1
         lo, hi = PT_INTEGRATED
         for kind in ("jes", "jer"):
-            plot_dphi_methods(fits, mods, r_tag, angle, calib, PT_INTEGRATED, kind, methods, run,
+            ylim = plot_dphi_methods(fits, mods, r_tag, angle, calib, PT_INTEGRATED, kind, methods, run,
                               output_dir / f"{kind}_dphi" / angle / f"{kind}_dphi_methods_{tag}_{calib}_pt{lo}_{hi}.png", save_pdf)
+            # the same, one plot per method, with the y range of the 1 x 3 for direct comparison
+            for ue in methods:
+                plot_dphi_methods(fits, mods, r_tag, angle, calib, PT_INTEGRATED, kind, [ue], run,
+                                  output_dir / f"{kind}_dphi" / angle / f"{kind}_dphi_methods_{tag}_{calib}_pt{lo}_{hi}_{ue}.png", save_pdf, ylim)
+            n += len(methods)
             plot_a2_vs_cent(mods, r_tag, angle, calib, kind, A2_CENT_PT_BINS_BINNED if pt_binned else A2_CENT_PT_BINS, methods, run,
                             output_dir / "a2" / f"a2_{kind}_vs_cent_{tag}_{calib}.png", save_pdf)
             n += 2
