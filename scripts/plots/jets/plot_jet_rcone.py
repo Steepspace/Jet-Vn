@@ -5,7 +5,8 @@ macros/analysis/Jet-RCone.C): the random-cone spectrum over the jet spectrum, at
 Cones and jets: the towers of the iterative UE subtraction with flow modulation (sEPD Psi_2), one random cone per radius
 per event; the jets at their raw pT (UE-subtracted, no jet energy scale correction), as the cones; both in |eta| < 0.9
 (R = 0.2) or 0.8 (R = 0.3). Events: the Jet-V2 selection (|z| < 10 cm, MB, Good Calo-Cent, calibrated sEPD event plane,
-no flow failure, |calo v2| < 0.48); the calo v2 cut events (_v2cut) are not used here. Jets: the in-time jets (nominal).
+no flow failure, |calo v2| < 0.48); the calo v2 cut events (_v2cut) are not used here. Jets: all jets, no timing cut
+(JET_SEL; the cones have no timing cut either). Until 12-14-26 the in-time jets.
 
 Per 20% centrality class, in 1 GeV bins (the class's events cancel in the ratio):
   independent cones   N_ind = available area / cone area = 2 pi (2 eta_max) / (pi R^2) = 4 eta_max / R^2: 90.0 for
@@ -37,8 +38,8 @@ Outputs, under --output-dir:
                                     and RMS
   cones/C2_cone_width.png           RMS and mean of the subtracted cone pT, and the subtracted UE in the cone, vs centrality
   cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance and N_ind
-  spectra/S1_spectra_<r>.png        in-time jets per GeV, the cones and the mirrored cones (x N_ind) vs raw pT, per 20% class
-  fakes/F0_cone_jet_ratio_<r>.png   cones x N_ind / in-time jets vs raw pT (1 GeV bins) per 20% class, Poisson errors
+  spectra/S1_spectra_<r>.png        jets per GeV, the cones and the mirrored cones (x N_ind) vs raw pT, per 20% class
+  fakes/F0_cone_jet_ratio_<r>.png   cones x N_ind / jets vs raw pT (1 GeV bins) per 20% class, Poisson errors
                                     (all ratio plots: bins with < 10 cones not drawn)
   calib/M1_calib_map_<r>.png        P(pT_calib bin | raw bin) of the cones, 0-60%: what the calibration does to the cones
   spectra/S2_spectra_calib_<r>.png  S1 vs calibrated pT
@@ -58,7 +59,7 @@ resolution R = <cos 2(Psi_2 - Psi_RP)>: a_true = a / R per 1% bin. R from <cos 2
 (5% bins, --ep-qa-list): R_S = R_N = sqrt(<cos>), R_NS = R(sqrt(2) chi_sub) (Ollitrault, k = 1). Cross-check without the
 chi extrapolation: the unsubtracted cones see the same a_true in the three planes, so R_NS = a_NS / sqrt(a_S a_N / <cos>).
 The energy-scale bias of real jets in a calibrated window is a_true <n(x) / x>, x the raw pT of the window's jets
-(P(raw | calib) of the jets) and n(x) = -dln N / dln x the local slope of the in-time raw jet spectrum. Fakes: the v2 of
+(P(raw | calib) of the jets) and n(x) = -dln N / dln x the local slope of the raw jet spectrum. Fakes: the v2 of
 the mirrored negative cone side (UE fluctuations only) per raw bin, plus the shift term -2 a_true s(x) (s = dln m / dx of
 the mirrored spectrum; assumes a symmetric UE distribution), mapped to calibrated pT, times f = mirrored cones x N_ind /
 jets. Outputs:
@@ -66,7 +67,7 @@ jets. Outputs:
   event_plane/E2_modulation.png           a_true vs centrality (both radii, three planes) and the leftover fraction
   event_plane/E3_resolution.png           <cos 2(Psi_S - Psi_N)>, R_NS and R_S/R_N, from the event QA and from the cones
   event_plane/E4_tail_v2_<r>.png          v2 of the cone and mirrored-cone yields vs raw pT per 20% class
-  event_plane/E5_bias_prediction_<r>.png  in-time jet v2 vs calibrated pT window with the predicted bias terms
+  event_plane/E5_bias_prediction_<r>.png  jet v2 (all jets) vs calibrated pT window with the predicted bias terms
   event_plane/E6_noflow_gap.png           v2 with minus without the flow subtraction: measured and predicted
   csv/cone_ep_modulation.csv              a (measured plane) and a_true per radius, plane, cone type and class
   csv/v2_bias_prediction.csv              the E5 / E6 numbers per radius, class and window
@@ -111,12 +112,17 @@ CENT20 = ((0, 20), (20, 40), (40, 60))
 COL20 = ("#1b9e77", "#d95f02", "#7570b3")
 R_COLOR = {"r02": "#e41a1c", "r03": "#377eb8"}
 R_MARKER = {"r02": "o", "r03": "s"}
-SELS = ("all", "tw")                                       # read both: all jets for the mapping closure, in-time nominal
+SELS = ("all", "tw")                                       # both read (cache); only JET_SEL is used
+JET_SEL = "all"                                            # jets vs the cones: no timing cut, as the cones
 SEL_SUFFIX = {"all": "", "tw": "_tw"}
-SEL_LABEL = {"all": "All jets", "tw": "In-time jets"}
+SEL_LABEL = {"all": "All jets (no timing cut)", "tw": "In-time jets"}
 RAW_MAX = 40                                               # upper end of the raw pT axis of F0 [GeV]
 CALIB_MAX = 60                                             # upper end of the calibrated pT axis of S2 / CSV [GeV]
 RATIO_CALIB_MAX = 50                                       # ... of the calibrated ratio plots (F1, F2, F4, F5)
+# Ratio plots (F0-F5): 1 GeV bins at low pT, wider where the 1 GeV errors grow (the CSV keeps 1 GeV bins):
+# (edge, width) pairs: from each edge on, bins of that width [GeV]
+RATIO_BINS = {"raw": ((15, 2), (25, 5)), "calib": ((20, 2), (30, 5))}
+MIRROR_YMIN = 1e-4                                         # lower end of the log y axis of the mirror ratios (F3-F5)
 COMPLETE_Q = 0.999                                         # quantile of the raw pT in the lowest calibrated bin
 CONE_COLOR = "#e41a1c"
 MIRROR_COLOR = "#2166ac"
@@ -388,17 +394,17 @@ class Fakes:
         return e, counts[1:-1][:n].reshape(-1, k).sum(1)
 
     def ratio_raw(self, r, lo, hi, mirror=False):
-        """1 GeV raw bins: (edges, cones, cone var, in-time jets, jet var); mirror: the mirrored negative side."""
+        """1 GeV raw bins: (edges, cones, cone var, jets, jet var); mirror: the mirrored negative side."""
         e, cn = self.raw_1gev(self.cone_counts(r, lo, hi, mirror))
-        _, j = self.raw_1gev(self.jets(r, "tw", lo, hi))
+        _, j = self.raw_1gev(self.jets(r, JET_SEL, lo, hi))
         return e, cn, cn, j, j
 
     def ratio_calib_map(self, r, lo, hi, mirror=False):
         """With the jet map (until 12-11-26; the event-plane section and the map vs direct comparison): 1 GeV calibrated
-        bins, (edges, cones, cone var, in-time jets, jet var), all mapped with the 0-60% map; mirror: the mirrored
+        bins, (edges, cones, cone var, jets, jet var), all mapped with the 0-60% map; mirror: the mirrored
         negative side."""
         cn, cv = self.to_calib(r, self.cone_counts(r, lo, hi, mirror))
-        j, jv = self.to_calib(r, self.jets(r, "tw", lo, hi))
+        j, jv = self.to_calib(r, self.jets(r, JET_SEL, lo, hi))
         return self.calib_edges, cn, cv, j, jv
 
     # direct calibration (Jet-RCone from 12-13-26)
@@ -415,9 +421,9 @@ class Fakes:
         return self.t[f"jcal_{sel}_{r}"][lo:hi].sum(0)
 
     def ratio_calib(self, r, lo, hi, mirror=False):
-        """1 GeV calibrated bins: (edges, cones, cone var, in-time jets, jet var); mirror: the mirrored negative side."""
+        """1 GeV calibrated bins: (edges, cones, cone var, jets, jet var); mirror: the mirrored negative side."""
         e, cn = self.cal_1gev(self.cones_calib(r, lo, hi, mirror))
-        _, j = self.cal_1gev(self.jets_calib(r, "tw", lo, hi))
+        _, j = self.cal_1gev(self.jets_calib(r, JET_SEL, lo, hi))
         return e, cn, cn, j, j
 
 
@@ -585,8 +591,8 @@ def plot_s1(c, r):
                                  (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
             cn = fk.cone_counts(r, lo, hi, mirror)[1:-1].reshape(-1, k).sum(1)
             ax.stairs(np.where(cn > 0, cn * sc / w, np.nan), e, color=col, linewidth=2, label=lab)
-        j = fk.jets(r, "tw", lo, hi)[1:-1].reshape(-1, k).sum(1)                 # in-time jets (nominal)
-        ax.stairs(np.where(j > 0, j / w, np.nan), e, color="black", linewidth=2, label=SEL_LABEL["tw"])
+        j = fk.jets(r, JET_SEL, lo, hi)[1:-1].reshape(-1, k).sum(1)
+        ax.stairs(np.where(j > 0, j / w, np.nan), e, color="black", linewidth=2, label=SEL_LABEL[JET_SEL])
         ax.axvspan(-30, fk.complete[r], color="0.85", lw=0, zorder=0)
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
@@ -621,52 +627,74 @@ MIRROR_LINES = ["Mirrored cones: cone $p_{T} \\leq -x$", "counted at $+x$ (UE fl
 ERR_LINES = ["Poisson errors; bins with < 10 cones", "not drawn"]
 
 
-def draw_ratio(ax, r, x, cn, cv, j, jv, sel, offset, mirror=False, **kw):
-    """(Cones x N_ind) / jets with Poisson errors at x + offset, where sel and the bin has >= MIN_CONES (effective)
-    cones: n_eff = count^2 / variance (the count itself for raw bins). Mirrored cones: ratios above 1 are not drawn.
-    Returns the bin centres and the lower ends of the error bars of the drawn points (for the axis ranges)."""
+def ratio_edges(kind, start, stop):
+    """Bin edges of the ratio plots from start to stop: 1 GeV, then the widths of RATIO_BINS[kind]."""
+    steps = ((start, 1), *((a, w) for a, w in RATIO_BINS[kind] if a > start), (stop, 0))
+    return np.concatenate([np.arange(a, b, w) for (a, w), (b, _) in zip(steps[:-1], steps[1:])] + [[stop]]).astype(float)
+
+
+def rebin(e, counts, edges):
+    """Counts (or variances) in the bins of e summed into the bins of edges (a subset of e)."""
+    idx = np.searchsorted(e, edges)
+    if not np.allclose(e[np.clip(idx, 0, len(e) - 1)], edges):
+        sys.exit(f"Ratio bin edges {edges} are not edges of the 1 GeV bins")
+    cs = np.r_[0, np.cumsum(counts)]
+    return cs[idx[1:]] - cs[idx[:-1]]
+
+
+def bins_lines(kind):
+    """Text lines with the ratio binning, e.g. ['1 GeV bins; 2 GeV from 20 GeV,', '5 GeV from 30 GeV']."""
+    wide = [f"{w:g} GeV from {a:g} GeV" for a, w in RATIO_BINS[kind]]
+    return [f"1 GeV bins; {wide[0]},", ", ".join(wide[1:])]
+
+
+def draw_ratio(ax, r, e, cn, cv, j, jv, edges, offset, mirror=False, **kw):
+    """(Cones x N_ind) / jets with Poisson errors, the 1 GeV bins e rebinned to edges (RATIO_BINS), at the bin centre +
+    offset; bins wider than 1 GeV get a horizontal bar of their width. Drawn where the bin has >= MIN_CONES
+    (effective) cones: n_eff = count^2 / variance (the count itself for raw bins). Mirrored cones: ratios above 1 are
+    not drawn. Returns the upper bin edges and the lower ends of the error bars of the drawn points (axis ranges)."""
+    cn, cv, j, jv = (rebin(e, a, edges) for a in (cn, cv, j, jv))
+    x, hw = 0.5 * (edges[1:] + edges[:-1]), 0.5 * np.diff(edges)
     v, ve = ratio(r, cn, cv, j, jv)
-    ok = sel & (div(cn ** 2, cv) >= MIN_CONES) & np.isfinite(v)
+    ok = (div(cn ** 2, cv) >= MIN_CONES) & np.isfinite(v)
     if mirror:
         ok &= v <= 1
-    ax.errorbar(x[ok] + offset, v[ok], yerr=ve[ok], fmt=kw.pop("fmt", "o"), markersize=kw.pop("markersize", 9),
-                elinewidth=1.6, capsize=0, **kw)
-    return x[ok], np.where(v[ok] - ve[ok] > 0, v[ok] - ve[ok], v[ok])
+    ax.errorbar(x[ok] + offset, v[ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0), yerr=ve[ok], fmt=kw.pop("fmt", "o"),
+                markersize=kw.pop("markersize", 9), elinewidth=1.6, capsize=0, **kw)
+    return edges[1:][ok], np.where(v[ok] - ve[ok] > 0, v[ok] - ve[ok], v[ok])
 
 
 def ratio_axes(ax, mirror, pts=None, x0=None):
     """Axes of the ratio plots. x (all): from x0 to the upper edge of the last drawn bin rounded up to 5 GeV, ticks every
-    5 GeV. y: 0-1 linear (cones); mirrored cones: log from the power of 10 below the lowest drawn point (error bar
-    included) to 1. pts: the (bin centres, lower ends) of draw_ratio."""
+    5 GeV. y: 0-1 linear (cones); mirrored cones: log from MIRROR_YMIN to 1. pts: the (upper edges, lower ends) of
+    draw_ratio."""
     xs = np.concatenate([p[0] for p in pts])
-    ax.set_xlim(x0, 5 * np.ceil((xs.max() + 0.5) / 5))
+    ax.set_xlim(x0, 5 * np.ceil(xs.max() / 5))
     ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(5))
     if not mirror:
         ax.set_ylim(0, 1)
         return
-    lows = np.concatenate([p[1] for p in pts])
     ax.set_yscale("log")
-    ax.set_ylim(10.0 ** np.floor(np.log10(lows.min())), 1)
+    ax.set_ylim(MIRROR_YMIN, 1)
 
 
 def plot_ratio_raw(c, r, mirror=False):
-    """F0 (cones) / F3 (mirrored cones): x N_ind / in-time jets (the nominal selection) vs raw pT in 1 GeV bins per 20%
-    class; bins independent, classes offset by 0.2 GeV. Text and legend in a column right of the axes."""
+    """F0 (cones) / F3 (mirrored cones): x N_ind / jets (JET_SEL) vs raw pT per 20% class (1 GeV bins, wider at high
+    pT: RATIO_BINS); bins independent, classes offset by 0.2 GeV. Text and legend in a column right of the axes."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(20, 10))
     pts = []
     for i, (lo, hi) in enumerate(CENT20):
         e, cn, cv, j, jv = fk.ratio_raw(r, lo, hi, mirror)
-        sel = (e[:-1] >= fk.complete[r]) & (e[1:] <= RAW_MAX)                          # complete jet sample
-        pts.append(draw_ratio(ax, r, 0.5 * (e[1:] + e[:-1]), cn, cv, j, jv, sel, (i - 1) * 0.2, mirror,
-                              color=COL20[i], label=f"{lo}-{hi}%"))
+        edges = ratio_edges("raw", fk.complete[r], RAW_MAX)                             # complete jet sample
+        pts.append(draw_ratio(ax, r, e, cn, cv, j, jv, edges, (i - 1) * 0.2, mirror, color=COL20[i], label=f"{lo}-{hi}%"))
     ax.set_xlim(fk.complete[r], RAW_MAX)
     ratio_axes(ax, mirror, pts, fk.complete[r])
     ax.set_xlabel(RAW_PT, fontsize=24)
     ax.set_ylabel(RATIO_LAB[mirror], fontsize=24)
     ax.tick_params(labelsize=22)
-    info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, r"In-time jets, 1 GeV $p_{T}$ bins",
+    info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, "All jets (no timing cut)", *bins_lines("raw"),
               *(MIRROR_LINES if mirror else []), *ERR_LINES], x=1.03, y=1.0, fs=21)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
               labelspacing=0.25)
@@ -715,7 +743,7 @@ def plot_m1(c, r):
 
 
 def plot_s2(c, r):
-    """S1 vs calibrated pT: in-time jets, cones and mirrored cones (x N_ind) per GeV, 1 GeV bins; the cones at their own
+    """S1 vs calibrated pT: jets, cones and mirrored cones (x N_ind) per GeV, 1 GeV bins; the cones at their own
     calibrated pT, the jets at their stored one (complete from 10 GeV)."""
     fk = c.fk
     hep.style.use("ATLAS")
@@ -725,8 +753,8 @@ def plot_s2(c, r):
                                  (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
             e, cn = fk.cal_1gev(fk.cones_calib(r, lo, hi, mirror))
             ax.stairs(np.where(cn > 0, cn * fk.n_ind(r) / np.diff(e), np.nan), e, color=col, linewidth=2, label=lab)
-        e, j = fk.cal_1gev(fk.jets_calib(r, "tw", lo, hi))
-        ax.stairs(np.where(j > 0, j / np.diff(e), np.nan), e, color="black", linewidth=2, label=SEL_LABEL["tw"])
+        e, j = fk.cal_1gev(fk.jets_calib(r, JET_SEL, lo, hi))
+        ax.stairs(np.where(j > 0, j / np.diff(e), np.nan), e, color="black", linewidth=2, label=SEL_LABEL[JET_SEL])
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
         ax.set_xlabel(f"Jet {CALIB_PT}")
@@ -745,12 +773,12 @@ def plot_s2(c, r):
     c.save(fig, f"spectra/S2_spectra_calib_{r}.png", adjust=False)
 
 
-CALIB_LINES = [r"In-time jets, 1 GeV $p_{T}^{\mathrm{calib}}$ bins", "Cones calibrated as jets of the same",
+CALIB_LINES = ["All jets (no timing cut)", "Cones calibrated as jets of the same",
                r"raw $p_{T}$, $\eta$ and vertex"]
 
 
 def plot_ratio_calib(c, r, mirror=False):
-    """F1 (cones) / F4 (mirrored cones): F0 / F3 vs calibrated pT, x N_ind / in-time jets in 1 GeV calibrated bins per
+    """F1 (cones) / F4 (mirrored cones): F0 / F3 vs calibrated pT, x N_ind / jets in calibrated bins (RATIO_BINS) per
     20% class, cones and jets at their calibrated pT; classes offset by 0.2 GeV."""
     fk = c.fk
     hep.style.use("ATLAS")
@@ -758,15 +786,14 @@ def plot_ratio_calib(c, r, mirror=False):
     pts = []
     for i, (lo, hi) in enumerate(CENT20):
         e, cn, cv, j, jv = fk.ratio_calib(r, lo, hi, mirror)
-        sel = (e[:-1] >= fk.calib_start[r]) & (e[1:] <= CALIB_MAX)
-        pts.append(draw_ratio(ax, r, 0.5 * (e[1:] + e[:-1]), cn, cv, j, jv, sel, (i - 1) * 0.2, mirror,
-                              color=COL20[i], label=f"{lo}-{hi}%"))
+        edges = ratio_edges("calib", fk.calib_start[r], CALIB_MAX)
+        pts.append(draw_ratio(ax, r, e, cn, cv, j, jv, edges, (i - 1) * 0.2, mirror, color=COL20[i], label=f"{lo}-{hi}%"))
     ax.set_xlim(fk.calib_start[r], RATIO_CALIB_MAX)
     ratio_axes(ax, mirror, pts, fk.calib_start[r])
     ax.set_xlabel(f"Jet {CALIB_PT}", fontsize=24)
     ax.set_ylabel(RATIO_LAB[mirror], fontsize=24)
     ax.tick_params(labelsize=22)
-    info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, *CALIB_LINES, *(MIRROR_LINES if mirror else []),
+    info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, *CALIB_LINES, *bins_lines("calib"), *(MIRROR_LINES if mirror else []),
               *ERR_LINES], x=1.03, y=1.0, fs=21)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
               labelspacing=0.25)
@@ -778,7 +805,7 @@ def plot_ratio_calib(c, r, mirror=False):
 
 def plot_ratio_radii(c, mirror=False):
     """F2 (cones) / F5 (mirrored cones): F1 / F4 per 20% class, one panel each, with R = 0.2 and R = 0.3 overlaid (offset
-    by -0.15 / +0.15 GeV) vs calibrated pT in 1 GeV bins. Text and legend in a column right of the row."""
+    by -0.15 / +0.15 GeV) vs calibrated pT (RATIO_BINS). Text and legend in a column right of the row."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
@@ -787,8 +814,8 @@ def plot_ratio_radii(c, mirror=False):
     for (lo, hi), ax in zip(CENT20, axes):
         for k, r in enumerate(RADII):
             e, cn, cv, j, jv = fk.ratio_calib(r, lo, hi, mirror)
-            sel = (e[:-1] >= fk.calib_start[r]) & (e[1:] <= CALIB_MAX)
-            pts.append(draw_ratio(ax, r, 0.5 * (e[1:] + e[:-1]), cn, cv, j, jv, sel, (k - 0.5) * 0.3, mirror,
+            edges = ratio_edges("calib", fk.calib_start[r], CALIB_MAX)
+            pts.append(draw_ratio(ax, r, e, cn, cv, j, jv, edges, (k - 0.5) * 0.3, mirror,
                                   color=R_COLOR[r], fmt=R_MARKER[r], markersize=8,
                                   label=rf"$R = {RADII[r]['r']:g}$, $|\eta| < {RADII[r]['eta_max']:g}$"))
         # class label: top right; mirrored cones: bottom right (the 0-20% points reach the top right)
@@ -799,7 +826,7 @@ def plot_ratio_radii(c, mirror=False):
     axes[0].set_xlim(start, RATIO_CALIB_MAX)
     ratio_axes(axes[0], mirror, pts, start)
     axes[0].set_ylabel(RATIO_LAB[mirror], fontsize=24)
-    info(axes[2], [RATIO_TITLE[mirror], "Random cones and anti-kt jets", *STATUS_LINES, *CALIB_LINES,
+    info(axes[2], [RATIO_TITLE[mirror], "Random cones and anti-kt jets", *STATUS_LINES, *CALIB_LINES, *bins_lines("calib"),
                    r"$N_{\mathrm{ind}} = 2\pi \cdot 2\eta_{\mathrm{max}}\,/\,\pi R^{2}$", *(MIRROR_LINES if mirror else []),
                    *ERR_LINES], x=1.04, y=1.0, fs=21)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
@@ -889,7 +916,7 @@ def ratio_err(p, cov):
 
 class EPMod:
     """The cone pT vs Delta phi = |phi_cone - Psi_2|: the modulation a of the mean (per 1% bin and plane), the
-    event-plane resolution, the v2 of the cone yields per raw bin, and the predicted bias of the in-time jet v2."""
+    event-plane resolution, the v2 of the cone yields per raw bin, and the predicted bias of the jet v2 (all jets)."""
 
     def __init__(self, inputs, fk):
         self.t, self.fk = inputs["tot"], fk
@@ -945,8 +972,8 @@ class EPMod:
         return self.t[f"p{kind}_{r}_{pl}"][2].sum(-1)
 
     def jet_weights(self, r):
-        """In-time jets above the raw completeness edge per 1% bin (the weights of a in the jet bias)."""
-        return self.fk.t[f"jet_tw_{r}"][:, self.fk.centers >= self.fk.complete[r]].sum(1)
+        """Jets (JET_SEL) above the raw completeness edge per 1% bin (the weights of a in the jet bias)."""
+        return self.fk.t[f"jet_{JET_SEL}_{r}"][:, self.fk.centers >= self.fk.complete[r]].sum(1)
 
     def a_true(self, kind, r, pl, lo, hi, w=None, res=None):
         """a / R per 1% bin, averaged over [lo, hi) with weights w (default: the cones): (a_true, error)."""
@@ -1028,10 +1055,10 @@ class EPMod:
 
     # bias prediction
     def slope_n(self, r, lo, hi):
-        """Local shape of the in-time raw jet spectrum N(x) (1 GeV bins), from a quadratic in x fitted to ln N over 7
+        """Local shape of the raw jet spectrum (JET_SEL) N(x) (1 GeV bins), from a quadratic in x fitted to ln N over 7
         bins, all inside the complete range with >= 20 jets each: n(x) = -x dln N / dx, and N''/N = (ln N)'' +
         ((ln N)')^2 (the second derivative that a change of the smearing variance acts on)."""
-        e, N = self.fk.raw_1gev(self.fk.jets(r, "tw", lo, hi))
+        e, N = self.fk.raw_1gev(self.fk.jets(r, JET_SEL, lo, hi))
         x = 0.5 * (e[1:] + e[:-1])
         n, q = np.full(len(x), np.nan), np.full(len(x), np.nan)
         for k in range(3, len(x) - 3):
@@ -1079,7 +1106,7 @@ class EPMod:
         return T @ np.where(use, mfine * vfine, 0), T @ np.where(use, mfine, 0), T @ mfine
 
     def predict(self, r, ic, v2meas):
-        """Rows per calibrated window of the 20% class: the bias terms and the measured in-time v2 (flow, no flow)."""
+        """Rows per calibrated window of the 20% class: the bias terms and the measured v2 of all jets (flow, no flow)."""
         lo, hi = CENT20[ic]
         wj = self.jet_weights(r)
         a_sub, a_sub_e = self.a_true("sub", r, "NS", lo, hi, w=wj)
@@ -1112,7 +1139,7 @@ class EPMod:
 
 
 def read_v2(path):
-    """In-time jet v2 (flattened Q, opposite side, global reference flow, 20% classes) of plot_jet_v2.py's v2.csv:
+    """Jet v2 of the JET_SEL jets (flattened Q, opposite side, global reference flow, 20% classes) of plot_jet_v2.py's v2.csv:
     {(jet, radius, cent_lo, pt_lo): (v2, err)}."""
     out = {}
     if path is None or not path.exists():
@@ -1121,7 +1148,7 @@ def read_v2(path):
     with path.open() as fh:
         for row in csv.DictReader(fh):
             if (row["jets"], row["level"], row["pairing"], row["with_ffail"], row["with_v2cut"], row["ref_norm"],
-                    row["class_width"]) == ("tw", "flat", "opp", "0", "0", "global", "20"):
+                    row["class_width"]) == (JET_SEL, "flat", "opp", "0", "0", "global", "20"):
                 out[(row["jet"], row["radius"], int(row["cent_lo"]), int(float(row["pt_lo"])))] = \
                     (float(row["v2"]), float(row["v2_err"]))
     return out
@@ -1289,7 +1316,7 @@ def plot_e4(c, ep, r):
 
 
 def plot_e5(c, rows, r):
-    """Measured in-time jet v2 vs calibrated window with the predicted bias terms, per 20% class."""
+    """Measured jet v2 (all jets) vs calibrated window with the predicted bias terms, per 20% class."""
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
     ys = []
@@ -1299,7 +1326,7 @@ def plot_e5(c, rows, r):
         xe = np.array([0.5 * (q["pt_hi"] - q["pt_lo"]) for q in rs])
         g = lambda k: np.array([q[k] for q in rs])
         ax.errorbar(x, g("v2_iter"), xerr=xe, yerr=g("v2_iter_err"), fmt="o", color="black", markersize=10,
-                    elinewidth=1.6, label="Measured, in-time jets")
+                    elinewidth=1.6, label="Measured, all jets")
         for k, col, m, lab, off in (("v2_pred", "#984ea3", "D", "Predicted bias: sum", 0.0),
                                     ("term_shift", CONE_COLOR, "s", r"Mean shift: $a_{\mathrm{sub}} \langle n / p_{T}^{\mathrm{raw}} \rangle$", -0.6),
                                     ("term_width", MIRROR_COLOR, "^", r"Width: $\frac{1}{2} \beta\, \sigma^{2} \langle N'' / N \rangle$", 0.6)):
@@ -1315,9 +1342,9 @@ def plot_e5(c, rows, r):
     axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
     axes[0].set_ylabel(r"Jet $v_{2}$", fontsize=24)
     info(axes[2], [f"Anti-kt jets, R = {RADII[r]['r']:g}", rf"$|\eta| < {RADII[r]['eta_max']:g}$", *STATUS_LINES,
-                   r"Measured: $v_{2}\{\mathrm{SP}\}$, in-time jets", r"Bias from random cones vs $\Psi_{2}$:",
+                   r"Measured: $v_{2}\{\mathrm{SP}\}$, all jets", r"Bias from random cones vs $\Psi_{2}$:",
                    r"$a_{\mathrm{sub}}$: leftover modulation of the mean", r"$\sigma^{2}(1 + 2\beta\cos 2\Delta\phi)$: cone variance",
-                   r"$N(p_{T}^{\mathrm{raw}})$: in-time jet spectrum"], x=1.04, y=1.0, fs=20)
+                   r"$N(p_{T}^{\mathrm{raw}})$: jet spectrum (all jets)"], x=1.04, y=1.0, fs=20)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
     c.header(axes[2], r)
     fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
@@ -1325,7 +1352,7 @@ def plot_e5(c, rows, r):
 
 
 def plot_e6(c, rows):
-    """v2 with minus without the flow subtraction: measured (in-time jets) and the energy-scale prediction."""
+    """v2 with minus without the flow subtraction: measured (all jets) and the energy-scale prediction."""
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
     ys = []
@@ -1349,7 +1376,7 @@ def plot_e6(c, rows):
     axes[0].set_ylim(y.min() - 0.05, max(y.max(), 0) + 0.05)
     axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
     axes[0].set_ylabel(r"$v_{2}$(with flow subtraction) $-$ $v_{2}$(without)", fontsize=24)
-    info(axes[2], ["Flow vs no-flow UE subtraction", "Anti-kt jets, in-time", r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
+    info(axes[2], ["Flow vs no-flow UE subtraction", "Anti-kt jets, no timing cut", r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
                    "Line: energy-scale shift only,", "slope n of the flow-subtracted jets", *STATUS_LINES[2:]],
          x=1.04, y=1.0, fs=20)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
@@ -1435,7 +1462,7 @@ def write_csvs(c):
                 for b in np.flatnonzero((e[:-1] >= start) & (e[1:] <= stop)):
                     rows.append({"radius": r, "pt_type": kind, "pt_lo": e[b], "pt_hi": e[b + 1], "cent_lo": lo,
                                  "cent_hi": hi, "cones": cn[b], "cones_err": np.sqrt(cv[b]), "n_ind": fk.n_ind(r),
-                                 "jets_in_time": j[b], "jets_err": np.sqrt(jv[b]), "ratio": v[b], "ratio_err": ve[b],
+                                 "jets": j[b], "jets_err": np.sqrt(jv[b]), "ratio": v[b], "ratio_err": ve[b],
                                  "mirror_cones": mn[b], "mirror_cones_err": np.sqrt(mv[b]), "mirror_ratio": mr[b],
                                  "mirror_ratio_err": mre[b]})
     with (out / "cone_jet_ratio.csv").open("w", newline="") as fh:
