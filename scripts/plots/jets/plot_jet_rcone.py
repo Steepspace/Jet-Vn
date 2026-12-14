@@ -39,6 +39,10 @@ Outputs, under --output-dir:
   cones/C1b_cone_unsub_pt_<r>.png   C1 for the cones before the UE subtraction (unsubtracted cone pT)
   cones/C2_cone_width.png           RMS and mean of the subtracted cone pT, and the subtracted UE in the cone, vs centrality
   cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance and N_ind
+  cones/C4_cone_mirror_mean_<r>.png cone pT mirrored about its mean: right and left side vs |pT - mean| / RMS per
+                                    20% class, with (top) and without (bottom) the UE subtraction, unit Gaussian
+  cones/C5_cone_mirror_ratio_<r>.png right / left side of C4 per 20% class, with and without the subtraction
+  csv/cone_mirror_mean.csv          the C4 / C5 numbers per radius, subtraction, 20% class and d bin
   spectra/S1_spectra_<r>.png        jets per GeV, the cones and the mirrored cones (x N_ind) vs raw pT, per 20% class
   fakes/F0_cone_jet_ratio_<r>.png   cones x N_ind / jets vs raw pT (1 GeV bins) per 20% class, Poisson errors
                                     (all ratio plots: bins with < 10 cones not drawn)
@@ -591,6 +595,158 @@ def plot_c3(c, r):
     c.header(axr, r)
     fig.subplots_adjust(left=0.05, right=0.98, bottom=0.12, top=0.93)
     c.save(fig, f"cones/C3_cone_position_{r}.png", adjust=False)
+
+
+# Cone pT mirrored about its mean (C4, C5)
+# ---------------------------------------------------------------------------------------------------------------------
+
+D_STEP = 0.5                                               # bin width in d = |pT - mean| / RMS
+D_MAX = 30.0
+UNSUB_COLOR, SUB_COLOR = "0.2", "#e41a1c"
+
+
+def mirror_about_mean(edges, cnt, d_edges=np.arange(0, D_MAX + D_STEP / 2, D_STEP)):
+    """Both sides of a cone pT distribution (counts with flow on the axis edges) mirrored about its mean, vs d = |pT -
+    mean| / RMS (mean and RMS of the in-range bins). From the cumulative distribution, linear within each pT bin (flat
+    density), so the two sides cover exactly matched pT ranges whatever the binning. Returns a dict: mean, rms, d edges,
+    right / left probability per unit d (normalized to all cones, flows included), right / left counts, and ok_r /
+    ok_l: the d bins inside the pT axis."""
+    w = cnt[1:-1]
+    x = 0.5 * (edges[1:] + edges[:-1])
+    mean = (w * x).sum() / w.sum()
+    rms = np.sqrt((w * (x - mean) ** 2).sum() / w.sum())
+    F = np.r_[0, np.cumsum(w)] + cnt[0]                                               # cones below each edge
+    cdf = lambda pt: np.interp(pt, edges, F)
+    hi, lo = mean + d_edges * rms, mean - d_edges * rms
+    n_r, n_l = np.diff(cdf(hi)), -np.diff(cdf(lo))
+    dd = np.diff(d_edges)
+    n = cnt.sum()
+    return {"mean": mean, "rms": rms, "d": d_edges, "right": n_r / n / dd, "left": n_l / n / dd, "n_r": n_r, "n_l": n_l,
+            "ok_r": hi[1:] <= edges[-1], "ok_l": lo[1:] >= edges[0]}
+
+
+def mirror_data(fk, r, lo, hi, unsub):
+    cnt = fk.t[f"unsub_{r}"][lo:hi].sum(0) if unsub else fk.cones(r, lo, hi)
+    return mirror_about_mean(fk.unsub_edges if unsub else fk.edges, cnt)
+
+
+def mirror_ratio(m):
+    """Right / left per d bin with Poisson errors, where both sides are inside the axis and have >= MIN_CONES cones."""
+    ok = m["ok_r"] & m["ok_l"] & (m["n_r"] >= MIN_CONES) & (m["n_l"] >= MIN_CONES)
+    v = div(m["n_r"], m["n_l"])
+    return ok, v, v * np.sqrt(div(1, m["n_r"]) + div(1, m["n_l"]))
+
+
+SUB_LABEL = {False: "With UE subtraction", True: "Without UE subtraction"}
+
+
+def plot_c4(c, r):
+    """Cone pT mirrored about the mean, per unit d = |pT - mean| / RMS: right side solid, left side dashed, one panel per
+    20% class (columns), with (top row) and without (bottom row) the UE subtraction; unit Gaussian dotted."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(2, 3, figsize=(30, 17), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05, "hspace": 0.06})
+    g = np.linspace(0, D_MAX, 600)
+    xmax = 0
+    for row, unsub in enumerate((False, True)):
+        for col, (lo, hi) in enumerate(CENT20):
+            ax = axes[row, col]
+            m = mirror_data(fk, r, lo, hi, unsub)
+            for side, ls, lab in (("right", "-", r"Right: $p_{T} > \mu$"), ("left", "--", r"Left: $p_{T} < \mu$ (mirrored)")):
+                ok = m[f"ok_{side[0]}"] & (m[f"n_{side[0]}"] > 0)
+                v = np.where(ok, m[side], np.nan)
+                ax.stairs(v, m["d"], color=COL20[col], linewidth=2.5, linestyle=ls, label=lab)
+                if ok.any():
+                    xmax = max(xmax, m["d"][1:][ok].max())
+            ax.plot(g, 2 * np.exp(-0.5 * g ** 2) / np.sqrt(2 * np.pi), color="0.4", linestyle=":", linewidth=2,
+                    label="Gaussian")
+            ax.set_yscale("log")
+            ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=32, fontweight="bold")
+            ax.text(0.96, 0.85, rf"$\mu$ = {m['mean']:.2f} GeV" + "\n" + rf"RMS = {m['rms']:.2f} GeV", transform=ax.transAxes,
+                    ha="right", va="top", fontsize=26, linespacing=1.3)
+            ax.tick_params(labelsize=26)
+            if row == 1:
+                ax.set_xlabel(r"$|p_{T} - \mu|$ / RMS", fontsize=30)
+        axes[row, 0].set_ylabel(f"{SUB_LABEL[unsub].split(' UE')[0]} UE sub.\nProbability per unit", fontsize=28)
+    axes[0, 0].set_xlim(0, 5 * np.ceil(xmax / 5))
+    axes[0, 0].set_ylim(1e-10, 3)
+    info(axes[0, 2], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+                      "Top: with UE subtraction", "(iterative, flow modulation)", "Bottom: without UE subtraction",
+                      EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
+                      r"Cone $p_{T}$ mirrored about its mean $\mu$", "Normalized to all cones of the class"],
+         x=1.04, y=1.0, fs=26)
+    axes[1, 2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=26, frameon=False, handlelength=2.2)
+    c.header(axes[0, 2], r)
+    fig.subplots_adjust(left=0.07, right=0.72, bottom=0.08, top=0.95)
+    c.save(fig, f"cones/C4_cone_mirror_mean_{r}.png", adjust=False)
+
+
+def plot_c5(c, r):
+    """Right / left of C4 per 20% class, with and without the UE subtraction overlaid."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
+    xmax, ys = 0, []
+    for (lo, hi), ax in zip(CENT20, axes):
+        for k, unsub in enumerate((True, False)):
+            m = mirror_data(fk, r, lo, hi, unsub)
+            ok, v, ve = mirror_ratio(m)
+            x = 0.5 * (m["d"][1:] + m["d"][:-1])
+            ax.errorbar(x[ok] + (k - 0.5) * 0.1, v[ok], yerr=ve[ok], fmt="s" if unsub else "o", markersize=9,
+                        mfc="none" if unsub else None, mew=2, elinewidth=1.6, capsize=0,
+                        color=UNSUB_COLOR if unsub else SUB_COLOR, label=SUB_LABEL[unsub])
+            if ok.any():
+                xmax = max(xmax, m["d"][1:][ok].max())
+                ys.append(np.r_[v[ok] - ve[ok], v[ok] + ve[ok]])
+        ax.axhline(1, color="gray", linestyle=":")
+        ax.set_yscale("log")
+        ax.text(0.04, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="left", va="top", fontsize=26, fontweight="bold")
+        ax.set_xlabel(r"$|p_{T} - \mu|$ / RMS", fontsize=24)
+        ax.tick_params(labelsize=20)
+    y = np.concatenate(ys)
+    y = y[np.isfinite(y) & (y > 0)]
+    axes[0].set_xlim(0, 5 * np.ceil(xmax / 5))
+    axes[0].set_ylim(10 ** np.floor(np.log10(y.min())), 10 ** np.ceil(np.log10(y.max())))
+    axes[0].set_ylabel(r"$P(\mu + d)\ /\ P(\mu - d)$", fontsize=24)
+    info(axes[2], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+                   "Right over left side of the cone", r"$p_{T}$ about its mean $\mu$", EVENT_LINES[0],
+                   r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
+                   f"Bins of {D_STEP:g} RMS; Poisson errors;", "bins with < 10 cones on a side", "not drawn"],
+         x=1.04, y=1.0, fs=20)
+    axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=20, frameon=False)
+    c.header(axes[2], r)
+    fig.subplots_adjust(left=0.06, right=0.76, bottom=0.11, top=0.93)
+    c.save(fig, f"cones/C5_cone_mirror_ratio_{r}.png", adjust=False)
+
+
+def write_mirror_csv(c):
+    """cone_mirror_mean.csv: per radius, subtraction, 20% class and d bin: both sides and their ratio; and a summary
+    print: the ratio at d = 2, 3, 4 RMS and the first d where it passes 10."""
+    fk, rows = c.fk, []
+    print("Cone pT mirrored about the mean (right / left at d = 2, 3, 4 RMS; first d with ratio > 10):")
+    for r in RADII:
+        for unsub in (False, True):
+            for lo, hi in CENT20:
+                m = mirror_data(fk, r, lo, hi, unsub)
+                ok, v, ve = mirror_ratio(m)
+                for b in range(len(m["d"]) - 1):
+                    if m["n_r"][b] > 0 or m["n_l"][b] > 0:
+                        rows.append({"radius": r, "ue_sub": int(not unsub), "cent_lo": lo, "cent_hi": hi,
+                                     "d_lo": m["d"][b], "d_hi": m["d"][b + 1], "mean": m["mean"], "rms": m["rms"],
+                                     "right": m["right"][b], "left": m["left"][b], "n_right": m["n_r"][b],
+                                     "n_left": m["n_l"][b], "ratio": v[b] if ok[b] else np.nan,
+                                     "ratio_err": ve[b] if ok[b] else np.nan})
+                at = {dv: (v[i] if ok[i] else np.nan) for dv in (2, 3, 4) for i in [int(np.searchsorted(m["d"], dv)) - 1]}
+                big = np.flatnonzero(ok & (v > 10))
+                print(f"  {r} {'unsub' if unsub else 'sub  '} {lo:2d}-{hi}%: mean {m['mean']:6.2f} RMS {m['rms']:5.2f} GeV; "
+                      + ", ".join(f"d={dv}: {x:.3g}" for dv, x in at.items())
+                      + (f"; > 10 from d = {m['d'][big[0]]:g}" if len(big) else "; never > 10"))
+    out = c.out / "csv" / "cone_mirror_mean.csv"
+    with out.open("w", newline="") as fh:
+        wr = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        wr.writeheader()
+        wr.writerows(rows)
+    print(f"Saved: {out}")
 
 
 # Spectra and fakes
@@ -1630,6 +1786,8 @@ def main():
     for r in RADII:
         plot_c1(c, r)
         plot_c1(c, r, unsub=True)
+        plot_c4(c, r)
+        plot_c5(c, r)
         plot_c3(c, r)
         plot_s1(c, r)
         for mirror in (False, True):
@@ -1640,6 +1798,7 @@ def main():
             plot_ratio_calib(c, r, mirror)
     timer("plots")
     write_csvs(c)
+    write_mirror_csv(c)
     timer("csv")
 
 
