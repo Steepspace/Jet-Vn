@@ -20,6 +20,15 @@
 // jets with calibrated pT >= 10 GeV only, so the raw jet spectrum is complete only above the raw pT where that cut is
 // fully efficient (about 7 GeV, Jet-Dijet --jet-pt-raw-min); h2JetCalibRawPt maps raw to calibrated pT.
 //
+// Calibrated pT (with the JES file; "none": no cone calibrated hists): the legacy JES of JetCalib (coresoftware
+// offline/packages/jetbase/JetCalib.cc, z- and eta-dependent as in HIJetReco.C), calibrated pT = f_{z bin, eta bin}(raw
+// pT), the TF1s JES_Calib_Func_R0X_Z<iz>[_Eta<ie>] of the CDB file JES_Calib_Default the trees were made with. Each cone
+// is calibrated like a jet of its raw pT at its own eta and the event vertex. The jets fill their stored pt_calib (that
+// is f of their raw pT: hJesClosure counts the jets where recomputing it disagrees, must be 0); the tree keeps jets with
+// pt_calib >= 10 GeV, so the calibrated jet spectrum is complete from 10 GeV. f has poles at negative pT (R = 0.2: -11.6
+// to -19 GeV), so only cones with raw pT > 0 are calibrated; the mirrored cones (raw pT < 0) are calibrated at |raw pT|.
+// The cones not calibrated go to the underflow, so both cone hists hold every cone.
+//
 // Normalization (in the plot script): the selected events of a centrality bin (hCentrality) give jets per event; the
 // cones are one per event inside the acceptance, so the cone pT distribution divided by its number of cones is a
 // probability per cone. The number of independent cones per event is about 2 pi Delta_eta / (pi R^2), with Delta_eta the
@@ -66,6 +75,7 @@
 // ROOT Includes
 // ====================================================================
 #include <TChain.h>
+#include <TF1.h>
 #include <TFile.h>
 #include <TH1.h>
 #include <TH2.h>
@@ -91,6 +101,7 @@ class JetRCone
   {
     m_calo_mbd.load(m_calo_mbd_file, m_sigma_cut);
     setup_timing();
+    setup_jes();
     setup_chain();
     init_hists();
     process_events();
@@ -106,6 +117,12 @@ class JetRCone
     m_timing_corr_file = std::move(corr_file);
     m_timing_window_file = std::move(window_file);
   }
+  // JES file of the legacy JetCalib method; "none" (or empty): no cone calibrated hists
+  void set_jes_file(std::string jes_file) { m_jes_file = std::move(jes_file); }
+
+  // The JES of the f4a_bkgsub trees (calo003, every Run 3 Au+Au run; from the 12-08-26 production log)
+  static constexpr const char *m_jes_default =
+      "/cvmfs/sphenix.sdcc.bnl.gov/calibrations/sphnxpro/cdb/JES_Calib_Default/0b/08/0b0822d756de4bfc5c3793e6db0716c4_JES_Calib_Default_47289-53864_v6.root";
 
  private:
   // Event selection
@@ -131,6 +148,20 @@ class JetRCone
   static constexpr int m_bins_pt_raw_map = 240;
   static constexpr double m_pt_raw_map_low = -10;
   static constexpr double m_pt_raw_map_high = 110;
+  // Calibrated pT of the cones and jets: 0.25 GeV bins, 0 - 200 GeV (raw 120 GeV ~ calibrated 165 GeV); the cones that
+  // are not calibrated are filled at m_pt_not_calib (underflow)
+  static constexpr int m_bins_pt_cal = 800;
+  static constexpr double m_pt_cal_high = 200;
+  static constexpr double m_pt_not_calib = -1;
+
+  // Legacy JES of JetCalib: 5 z bins (|z| < 30, -60 - -30, 30 - 60, |z| > 60 cm, no vertex) x 4 eta bins (z bins 0-2
+  // only, R <= 0.4); calibrated pT recomputed for the tree jets must agree with pt_calib to this relative tolerance
+  static constexpr size_t m_jes_n_z = 5;
+  static constexpr size_t m_jes_n_eta = 4;
+  static constexpr size_t m_jes_n_z_eta = 3;
+  static constexpr double m_jes_r_eta_max = 0.4;
+  static constexpr double m_jes_closure_tol = 1e-5;
+  using JesFuncs = std::array<std::array<TF1 *, m_jes_n_eta>, m_jes_n_z>;
   // Cone position QA
   static constexpr int m_bins_eta = 100;
   static constexpr double m_eta_axis = 1;
@@ -257,6 +288,17 @@ class JetRCone
     std::array<TProfile2D *, N_PLANES> p2ConeSubPtDphi{};
     std::array<TProfile2D *, N_PLANES> p2ConeUnsubPtDphi{};
     std::array<TH2 *, m_n_cent10> h2ConeSubPtDphi{};
+    // Calibrated pT [event class] vs centrality: jets (stored pt_calib, all and in time); with the JES file, the
+    // subtracted cones (raw pT > 0) and the mirrored cones (raw pT < 0, calibrated at |raw pT|), the others in the
+    // underflow
+    std::array<TH2 *, N_EV_CLASSES> h2JetCalibPtCent{};
+    std::array<TH2 *, N_EV_CLASSES> h2JetCalibPtCent_tw{};
+    std::array<TH2 *, N_EV_CLASSES> h2ConeSubCalibPtCent{};
+    std::array<TH2 *, N_EV_CLASSES> h2ConeMirrorCalibPtCent{};
+    // With the JES file, selected events: raw vs calibrated cone pT (0-60 %, the cone version of h2JetCalibRawPt);
+    // the JES closure on the jets (checked, disagreeing)
+    TH2 *h2ConeCalibRawPt{nullptr};
+    TH1 *hJesClosure{nullptr};
   };
 
   enum EventBin : std::uint8_t
@@ -282,6 +324,10 @@ class JetRCone
   std::string m_timing_window_file{"none"};
   std::vector<JetEventSel::Timing> m_timing;  // per radius, empty without timing files
   bool m_has_timing{false};
+  std::string m_jes_file{m_jes_default};
+  std::array<JesFuncs, m_n_radii> m_jes{};                // per radius, null without the JES file
+  std::map<std::string, std::unique_ptr<TF1>> m_jes_funcs;  // owns the JES functions, by name
+  bool m_has_jes{false};
 
   // --- State ---
   EventData m_event_data;
@@ -302,6 +348,10 @@ class JetRCone
 
   // --- Helpers ---
   void setup_timing();
+  void setup_jes();
+  static size_t jes_z_bin(float zvtx);
+  static size_t jes_eta_bin(size_t z_bin, float eta, float radius);
+  float jes_calib(size_t ir, float pt, float zvtx, float eta) const;
   void setup_chain();
   void init_hists();
   bool check_CaloMBD() const;
@@ -347,6 +397,124 @@ void JetRCone::setup_timing()
   m_timing = JetEventSel::read_timing(m_timing_corr_file, m_timing_window_file,
                                       std::vector<std::string>(m_radius_tag.begin(), m_radius_tag.end()), m_cent_max);
   m_has_timing = true;
+}
+
+// The legacy JES functions per radius, z bin and eta bin, as JetCalib::initLegacyCalib with the z- and eta-dependent
+// calibration: Z<iz>_Eta<ie> for z bins 0-2 (R <= 0.4), Z<iz> for the others (JetCalib uses eta bin 0 there; the same
+// function is put in every eta bin)
+void JetRCone::setup_jes()
+{
+  if (JetEventSel::is_none(m_jes_file))
+  {
+    std::cout << "No JES file: no cone calibrated pT hists" << std::endl;
+    return;
+  }
+  std::cout << "Processing... setup_jes" << std::endl;
+  std::unique_ptr<TFile> file(TFile::Open(m_jes_file.c_str(), "READ"));
+  if (!file || file->IsZombie())
+  {
+    throw std::runtime_error(std::format("Could not open the JES file {}", m_jes_file));
+  }
+  for (size_t ir = 0; ir < m_n_radii; ++ir)
+  {
+    const std::string base = std::format("JES_Calib_Func_R0{}", std::lround(m_radius[ir] * 10));
+    for (size_t iz = 0; iz < m_jes_n_z; ++iz)
+    {
+      for (size_t ie = 0; ie < m_jes_n_eta; ++ie)
+      {
+        const std::string name = (iz < m_jes_n_z_eta && m_radius[ir] <= m_jes_r_eta_max) ? std::format("{}_Z{}_Eta{}", base, iz, ie) : std::format("{}_Z{}", base, iz);
+        if (!m_jes_funcs.contains(name))
+        {
+          auto *func = file->Get<TF1>(name.c_str());
+          if (func == nullptr)
+          {
+            throw std::runtime_error(std::format("Could not find the JES function {} in {}", name, m_jes_file));
+          }
+          m_jes_funcs[name].reset(func);
+        }
+        m_jes[ir][iz][ie] = m_jes_funcs.at(name).get();
+      }
+    }
+  }
+  m_has_jes = true;
+}
+
+// JetCalib.cc getZvrtxBin (z < -900: no vertex)
+size_t JetRCone::jes_z_bin(float zvtx)
+{
+  if (zvtx >= -60.0 && zvtx < -30.0)
+  {
+    return 1;
+  }
+  if (zvtx >= -30.0 && zvtx < 30.0)
+  {
+    return 0;
+  }
+  if (zvtx >= 30.0 && zvtx < 60)
+  {
+    return 2;
+  }
+  if ((zvtx < -60.0 && zvtx >= -900) || (zvtx >= 60.0 && zvtx < 900))
+  {
+    return 3;
+  }
+  if (zvtx < -900)
+  {
+    return 4;
+  }
+  return 0;
+}
+
+// JetCalib.cc getEtaBin: quarters of the z-bin eta range. JetCalib evaluates each expression in double and stores it in
+// float; the explicit casts keep exactly that rounding
+size_t JetRCone::jes_eta_bin(size_t z_bin, float eta, float radius)
+{
+  float eta_low = 0;
+  float eta_high = 0;
+  if (z_bin == 0)
+  {
+    eta_low = static_cast<float>(-1.2 + radius);
+    eta_high = static_cast<float>(1.2 - radius);
+  }
+  else if (z_bin == 1)
+  {
+    eta_low = static_cast<float>(-0.95 + radius);
+    eta_high = static_cast<float>(1.25 - radius);
+  }
+  else if (z_bin == 2)
+  {
+    eta_low = static_cast<float>(-1.25 + radius);
+    eta_high = static_cast<float>(0.95 - radius);
+  }
+  else
+  {
+    return 0;
+  }
+  const auto threshold1 = static_cast<float>(eta_low + ((eta_high - eta_low) / 4.0));
+  const auto threshold2 = static_cast<float>(eta_low + ((eta_high - eta_low) / 2.0));
+  const auto threshold3 = static_cast<float>(eta_low + (3.0 * (eta_high - eta_low) / 4.0));
+  if (eta < threshold1)
+  {
+    return 0;
+  }
+  if (eta < threshold2)
+  {
+    return 1;
+  }
+  if (eta < threshold3)
+  {
+    return 2;
+  }
+  return 3;
+}
+
+// Calibrated pT of a jet (or cone) of raw pT pt at eta and the event vertex, as JetCalib::doCalibration (in float: Jet
+// holds float pT and eta)
+float JetRCone::jes_calib(size_t ir, float pt, float zvtx, float eta) const
+{
+  const size_t iz = jes_z_bin(zvtx);
+  const size_t ie = iz < m_jes_n_z_eta ? jes_eta_bin(iz, eta, static_cast<float>(m_radius[ir])) : 0;
+  return static_cast<float>(m_jes[ir][iz][ie]->Eval(pt));
 }
 
 void JetRCone::setup_chain()
@@ -456,6 +624,7 @@ void JetRCone::init_hists()
 
   const std::string cent_axis = "Centrality [%]";
   const std::string pt_axis = "p_{T} (UE-subtracted, no JES) [GeV]";
+  const std::string pt_cal_axis = "Calibrated p_{T} [GeV]";
   const std::string v2_label = m_calo_v2_max > 0 ? std::format("|v_{{2}}^{{calo}}| < {:g}", m_calo_v2_max) : std::string("No v_{2}^{calo} Cut");
   const std::array<std::string, N_EV_CLASSES> class_label = {"Selected Events", std::format("Events Cut by {}", v2_label)};
 
@@ -516,6 +685,25 @@ void JetRCone::init_hists()
       h.pDetaAcc[k] = book<TProfile>(std::format("pDetaAcc_{}{}", r, sfx),
                                      std::format("{}; {}; #LT#Delta#eta#GT of the Cone-Centre Range", lab, cent_axis).c_str(),
                                      m_bins_cent, m_cent_low, m_cent_high);
+
+      h.h2JetCalibPtCent[k] = book<TH2D>(std::format("h2JetCalibPtCent_{}{}", r, sfx),
+                                         std::format("Jets, {}; {}; Jet {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                         m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+      if (m_has_timing)
+      {
+        h.h2JetCalibPtCent_tw[k] = book<TH2D>(std::format("h2JetCalibPtCent_{}{}_tw", r, sfx),
+                                              std::format("In-Time Jets, {}; {}; Jet {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                              m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+      }
+      if (m_has_jes)
+      {
+        h.h2ConeSubCalibPtCent[k] = book<TH2D>(std::format("h2ConeSubCalibPtCent_{}{}", r, sfx),
+                                               std::format("Random Cones (Subtracted, Raw p_{{T}} > 0; Others in the Underflow), {}; {}; Cone {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                               m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+        h.h2ConeMirrorCalibPtCent[k] = book<TH2D>(std::format("h2ConeMirrorCalibPtCent_{}{}", r, sfx),
+                                                  std::format("Mirrored Random Cones (Subtracted, Raw p_{{T}} < 0 at |p_{{T}}|; Others in the Underflow), {}; {}; Cone {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                                  m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+      }
     }
 
     const std::string sel = std::format("Selected Events, {}", rlabel);
@@ -537,6 +725,16 @@ void JetRCone::init_hists()
       h.h2JetCalibRawPt[ic] = book<TH2D>(std::format("h2JetCalibRawPt_{}_cent{:.0f}_{:.0f}", r, lo, hi),
                                          std::format("Jets, {}, {:.0f}-{:.0f}%; Calibrated Jet p_{{T}} [GeV]; Jet {}", sel, lo, hi, pt_axis).c_str(),
                                          m_bins_pt_calib, m_pt_calib_low, m_pt_calib_high, m_bins_pt_raw_map, m_pt_raw_map_low, m_pt_raw_map_high);
+    }
+    if (m_has_jes)
+    {
+      h.h2ConeCalibRawPt = book<TH2D>(std::format("h2ConeCalibRawPt_{}", r),
+                                      std::format("Random Cones (Subtracted, Raw p_{{T}} > 0), {}, 0-60%; Calibrated Cone p_{{T}} [GeV]; Cone {}", sel, pt_axis).c_str(),
+                                      m_bins_pt_calib, m_pt_calib_low, m_pt_calib_high, m_bins_pt_raw_map, m_pt_raw_map_low, m_pt_raw_map_high);
+      h.hJesClosure = book<TH1D>(std::format("hJesClosure_{}", r),
+                                 "JES Closure (Jets of the Selected Events); ; Jets", 2, 0, 2);
+      h.hJesClosure->GetXaxis()->SetBinLabel(1, "Checked");
+      h.hJesClosure->GetXaxis()->SetBinLabel(2, std::format("|f(p_{{T}}^{{raw}}) - p_{{T}}^{{calib}}| > {:g} p_{{T}}^{{calib}}", m_jes_closure_tol).c_str());
     }
 
     const std::string dphi_axis = "|#phi_{cone} - #Psi_{2}| (folded) [rad]";
@@ -661,6 +859,22 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
 
   h.h2ConeSubPtCent[cls]->Fill(cent, cd.pt_sub);
   h.h2ConeUnsubPtCent[cls]->Fill(cent, cd.pt);
+  if (m_has_jes)
+  {
+    // calibrated like a jet of this raw pT at the cone eta (float, as a Jet); f has poles at negative pT, so only the
+    // positive side is calibrated, and the mirrored cones at |raw pT|
+    const auto raw = static_cast<float>(cd.pt_sub);
+    const auto zvtx = static_cast<float>(ed.zvtx);
+    const auto eta = static_cast<float>(cd.eta);
+    const double calib = raw > 0 ? jes_calib(ir, raw, zvtx, eta) : m_pt_not_calib;
+    const double mirror = raw < 0 ? jes_calib(ir, -raw, zvtx, eta) : m_pt_not_calib;
+    h.h2ConeSubCalibPtCent[cls]->Fill(cent, calib);
+    h.h2ConeMirrorCalibPtCent[cls]->Fill(cent, mirror);
+    if (cls == SEL && raw > 0)
+    {
+      h.h2ConeCalibRawPt->Fill(calib, cd.pt_sub);
+    }
+  }
   if (cls == SEL)
   {
     h.pConeBkgPt->Fill(cent, cd.pt - cd.pt_sub);
@@ -710,13 +924,26 @@ void JetRCone::fill_jets(size_t ir, EvClass cls)
       continue;
     }
     const double pt = (*jd.pt)[j];
+    const double pt_calib = (*jd.pt_calib)[j];
     h.h2JetRawPtCent[cls]->Fill(cent, pt);
+    h.h2JetCalibPtCent[cls]->Fill(cent, pt_calib);
     if (m_has_timing)
     {
       const double tc = JetEventSel::time_corr(m_timing[ir], (*jd.t)[j], (*jd.ohcal_frac)[j], ed.t0);
       if (m_timing[ir].in_window(tc))
       {
         h.h2JetRawPtCent_tw[cls]->Fill(cent, pt);
+        h.h2JetCalibPtCent_tw[cls]->Fill(cent, pt_calib);
+      }
+    }
+    // the cones get the jets' calibration only if it reproduces the stored pt_calib
+    if (m_has_jes && cls == SEL)
+    {
+      const float recalib = jes_calib(ir, static_cast<float>(pt), static_cast<float>(ed.zvtx), static_cast<float>((*jd.eta)[j]));
+      h.hJesClosure->Fill(0);
+      if (!(std::abs(recalib - pt_calib) <= m_jes_closure_tol * std::abs(pt_calib)))
+      {
+        h.hJesClosure->Fill(1);
       }
     }
     if (cls == SEL && iqc >= 0)
@@ -835,6 +1062,11 @@ void JetRCone::save_results() const
     std::cout << std::format("Cones {}: {:.0f} in |eta| < {:.1f}, {:.0f} outside it, {:.0f} outside the vertex range (selected events)\n",
                              m_radius_tag[ir], h.h2ConeSubPtCent[SEL]->GetEntries(), m_jet_eta_max[ir], h.hConeEtaCutCent->GetEntries(),
                              h.hConeOutOfRangeCent->GetEntries());
+    if (m_has_jes)
+    {
+      std::cout << std::format("JES closure {}: {:.0f} jets checked, {:.0f} disagree with pt_calib (must be 0)\n", m_radius_tag[ir],
+                               h.hJesClosure->GetBinContent(1), h.hJesClosure->GetBinContent(2));
+    }
   }
   std::cout << std::format("Results saved to: {}", output_filename) << std::endl;
 }
@@ -847,10 +1079,10 @@ int main(int argc, const char *const argv[])
   gROOT->SetBatch(true);
   TH1::AddDirectory(false);
 
-  if (argc < 3 || argc > 9)
+  if (argc < 3 || argc > 10)
   {
     std::cout << "Usage: " << argv[0]
-              << " input_file calo_mbd_file [events] [output_directory] [sigma_cut] [calo_v2_max] [timing_corr_file] [timing_window_file]" << std::endl;
+              << " input_file calo_mbd_file [events] [output_directory] [sigma_cut] [calo_v2_max] [timing_corr_file] [timing_window_file] [jes_file]" << std::endl;
     return 1;
   }
 
@@ -863,6 +1095,7 @@ int main(int argc, const char *const argv[])
   const double calo_v2_max = (argc >= ctr + 1) ? std::stod(argv[ctr++]) : 0.48;
   const std::string timing_corr_file = (argc >= ctr + 1) ? argv[ctr++] : "none";
   const std::string timing_window_file = (argc >= ctr + 1) ? argv[ctr++] : "none";
+  const std::string jes_file = (argc >= ctr + 1) ? argv[ctr++] : JetRCone::m_jes_default;
 
   std::cout << std::format("{:#<20}\n", "");
   std::cout << std::format("Run Params\n");
@@ -874,6 +1107,7 @@ int main(int argc, const char *const argv[])
   std::cout << std::format("Calo v2 Max: {}\n", calo_v2_max > 0 ? std::format("{:g}", calo_v2_max) : std::string("no cut"));
   std::cout << std::format("Timing Correction File: {}\n", timing_corr_file);
   std::cout << std::format("Timing Window File: {}\n", timing_window_file);
+  std::cout << std::format("JES File: {}\n", jes_file);
   std::cout << std::format("{:#<20}\n", "");
 
   try
@@ -882,6 +1116,7 @@ int main(int argc, const char *const argv[])
     analysis.set_sigma_cut(sigma_cut);
     analysis.set_calo_v2_max(calo_v2_max);
     analysis.set_timing_files(timing_corr_file, timing_window_file);
+    analysis.set_jes_file(jes_file);
     analysis.run();
   }
   catch (const std::exception &e)
