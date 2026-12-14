@@ -20,17 +20,16 @@ Raw pT completeness: the trees hold jets with calibrated pT >= 10 GeV only. Abov
 calibrated pT >= 10 GeV, the raw jet spectrum is complete; it is taken as the 99.9th percentile of the raw pT of the jets
 in the lowest calibrated bin (10-11 GeV), and below it the plots are shaded.
 
-Calibrated pT: the cones have no calibrated pT, so every raw bin of the cones is moved to the calibrated bins with
-P(pT_calib bin | raw bin) of the jets, 0-60% (the three h2JetCalibRawPt 20% maps summed; spectra bin -> map bin containing
-its centre). One map for every class: the per-class maps change the calibrated cone/jet ratio by <= 0.1% (median; 1.3%
-at most in a bin with > 100 cones, below its statistical error). The in-time jets are mapped the same way (the map holds
-all jets; for all jets 0-60% the mapping gives back the map's own calibrated spectrum, checked in the summary, with the
-per-class difference). Raw bins without jets move nothing (their cone share is printed). A
-calibrated bin is complete when none of its jets come from raw bins below the completeness edge (12 GeV for both radii):
-below it P(pT_calib | raw) is conditional on pT_calib >= 10 GeV. Assumes a cone of raw pT x would get the jet
-calibration of a jet of raw pT x (the map averages over the jet eta distribution; the cones are uniform in eta).
+Calibrated pT (S2, F1, F2, F4, F5, M1, the calib rows of the CSV; Jet-RCone from 12-13-26): every cone is calibrated in
+Jet-RCone with the jet energy scale of the trees (the legacy JetCalib functions, f(raw pT) per z and eta bin), at its own
+eta and the event vertex, as a jet of that raw pT would be; the jets are at their stored calibrated pT (Jet-RCone checks
+that f of the raw pT gives it back: hJesClosure, printed). Only cones with raw pT > 0 are calibrated (f has poles at
+negative pT); the mirrored cones are calibrated at |raw pT|. The trees keep jets with calibrated pT >= 10 GeV, so the
+calibrated jet spectrum is complete from 10 GeV. Until 12-11-26 the cones were moved to calibrated pT with the
+P(pT_calib bin | raw bin) map of the jets, 0-60% (h2JetCalibRawPt); the event-plane section still uses that map, and the
+summary prints the calibrated cone/jet ratio with the map over the direct one.
 
-Errors (CSV): Poisson on the cone and jet counts (mapped: Sum count P^2), added in quadrature for the ratio.
+Errors (CSV): Poisson on the cone and jet counts, added in quadrature for the ratio.
 
 Outputs, under --output-dir:
   cones/C1_cone_pt_<r>.png          subtracted cone pT per 20% class (probability per GeV), with a Gaussian of the same mean
@@ -39,9 +38,9 @@ Outputs, under --output-dir:
   cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance and N_ind
   spectra/S1_spectra_<r>.png        in-time jets per GeV, the cones and the mirrored cones (x N_ind) vs raw pT, per 20% class
   fakes/F0_cone_jet_ratio_<r>.png   cones x N_ind / in-time jets vs raw pT (1 GeV bins) per 20% class, Poisson errors
-                                    (all ratio plots: bins with < 10 cones, effective after the mapping, not drawn)
-  calib/M1_calib_map_<r>.png        P(pT_calib bin | raw bin) of the jets, 0-60%: the mapping of S2 / F1
-  spectra/S2_spectra_calib_<r>.png  S1 vs calibrated pT (cones and jets mapped)
+                                    (all ratio plots: bins with < 10 cones not drawn)
+  calib/M1_calib_map_<r>.png        P(pT_calib bin | raw bin) of the cones, 0-60%: what the calibration does to the cones
+  spectra/S2_spectra_calib_<r>.png  S1 vs calibrated pT
   fakes/F1_cone_jet_ratio_calib_<r>.png   F0 vs calibrated pT (1 GeV bins)
   fakes/F2_cone_jet_ratio_calib_radii.png F1 per 20% class (three panels), R = 0.2 and 0.3 overlaid
   fakes/F3_mirror_jet_ratio_<r>.png, F4_mirror_jet_ratio_calib_<r>.png, F5_mirror_jet_ratio_calib_radii.png
@@ -97,7 +96,9 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 3                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2
+CACHE_VERSION = 4                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2;
+                                                           # 4: calibrated cones and jets
+JET_CALIB_MIN = 10.0                                       # the trees keep jets with calibrated pT >= this [GeV]
 
 N_CENT = 60                                                # 1% bins, 0-60%
 CENT10 = tuple((c, c + 10) for c in range(0, 60, 10))      # cone_stats.csv only
@@ -154,6 +155,7 @@ def read_layout(path, ep_qa=None):
         e = f["h2ConeEtaPhi_r02"]
         lay = {"pt_edges": h.axis(1).edges(), "unsub_edges": f["h2ConeUnsubPtCent_r02"].axis(1).edges(),
                "calib_edges": m.axis(0).edges(), "raw_map_edges": m.axis(1).edges(),
+               "cal_edges": f["h2JetCalibPtCent_r02"].axis(1).edges(),
                "eta_edges": e.axis(0).edges(), "phi_edges": e.axis(1).edges(),
                "dphi_edges": f["p2ConeSubPtDphi_r02_NS"].axis(1).edges(),
                "dphi_pt_edges": f["h2ConeSubPtDphi_r02_cent0_10"].axis(1).edges(),
@@ -184,6 +186,11 @@ def load_run(task):
                 d[f"unsub_{r}"] = vals(f, f"h2ConeUnsubPtCent_{r}")[1:-1]
                 for s in SELS:
                     d[f"jet_{s}_{r}"] = vals(f, f"h2JetRawPtCent_{r}{SEL_SUFFIX[s]}")[1:-1]
+                    d[f"jcal_{s}_{r}"] = vals(f, f"h2JetCalibPtCent_{r}{SEL_SUFFIX[s]}")[1:-1]  # (60, n_cal + 2)
+                d[f"ccal_{r}"] = vals(f, f"h2ConeSubCalibPtCent_{r}")[1:-1]               # raw <= 0: underflow
+                d[f"cmir_{r}"] = vals(f, f"h2ConeMirrorCalibPtCent_{r}")[1:-1]            # raw >= 0: underflow
+                d[f"cmap_{r}"] = vals(f, f"h2ConeCalibRawPt_{r}")                         # (calib + 2, raw + 2)
+                d[f"jesclos_{r}"] = f[f"hJesClosure_{r}"].values().astype(np.float64)     # checked, disagreeing
                 sw, sw2, n = prof_sums(f[f"pConeBkgPt_{r}"])
                 d[f"bkg_{r}"] = np.stack([sw[1:-1], sw2[1:-1], n[1:-1]])
                 d[f"etacut_{r}"] = f[f"hConeEtaCutCent_{r}"].values().astype(np.float64)
@@ -278,10 +285,14 @@ class Fakes:
         lay = inputs["layout"]
         self.edges = lay["pt_edges"]
         self.centers = np.r_[-np.inf, 0.5 * (self.edges[1:] + self.edges[:-1]), np.inf]
-        self.calib_edges = lay["calib_edges"]
+        self.calib_edges = lay["calib_edges"]                                         # jet map (1 GeV, 10-110)
         self.raw_map_edges = lay["raw_map_edges"]
+        self.cal_edges = lay["cal_edges"]                                             # direct calibrated pT (0.25 GeV)
+        if (len(self.cal_edges) - 1) % 4:
+            sys.exit("The calibrated pT axis does not rebin to 1 GeV")
         self.complete = {r: self.raw_complete(r) for r in RADII}
-        self.calib_complete = {r: self.calib_complete_edge(r) for r in RADII}
+        self.calib_complete = {r: JET_CALIB_MIN for r in RADII}                       # direct: complete from the cut
+        self.map_complete = {r: self.calib_complete_edge(r) for r in RADII}           # with the jet map
 
     def events(self, lo, hi):
         return self.t["cent"][lo:hi].sum()
@@ -376,12 +387,32 @@ class Fakes:
         _, j = self.raw_1gev(self.jets(r, "tw", lo, hi))
         return e, cn, cn, j, j
 
-    def ratio_calib(self, r, lo, hi, mirror=False):
-        """1 GeV calibrated bins: (edges, cones, cone var, in-time jets, jet var), all mapped with the 0-60% map;
-        mirror: the mirrored negative side."""
+    def ratio_calib_map(self, r, lo, hi, mirror=False):
+        """With the jet map (until 12-11-26; the event-plane section and the map vs direct comparison): 1 GeV calibrated
+        bins, (edges, cones, cone var, in-time jets, jet var), all mapped with the 0-60% map; mirror: the mirrored
+        negative side."""
         cn, cv = self.to_calib(r, self.cone_counts(r, lo, hi, mirror))
         j, jv = self.to_calib(r, self.jets(r, "tw", lo, hi))
         return self.calib_edges, cn, cv, j, jv
+
+    # direct calibration (Jet-RCone from 12-13-26)
+    def cal_1gev(self, counts):
+        """Calibrated counts (0.25 GeV bins, with flow) in 1 GeV bins (no flow): (edges, counts)."""
+        return self.cal_edges[::4], counts[1:-1].reshape(-1, 4).sum(1)
+
+    def cones_calib(self, r, lo, hi, mirror=False):
+        """Cones at their calibrated pT (with flow; the cones not calibrated are in the underflow); mirror: the negative
+        side at |raw pT|."""
+        return self.t[f"{'cmir' if mirror else 'ccal'}_{r}"][lo:hi].sum(0)
+
+    def jets_calib(self, r, sel, lo, hi):
+        return self.t[f"jcal_{sel}_{r}"][lo:hi].sum(0)
+
+    def ratio_calib(self, r, lo, hi, mirror=False):
+        """1 GeV calibrated bins: (edges, cones, cone var, in-time jets, jet var); mirror: the mirrored negative side."""
+        e, cn = self.cal_1gev(self.cones_calib(r, lo, hi, mirror))
+        _, j = self.cal_1gev(self.jets_calib(r, "tw", lo, hi))
+        return e, cn, cn, j, j
 
 
 def ratio(r, cn, cv, j, jv):
@@ -646,29 +677,31 @@ CALIB_PT = r"$p_{T}^{\mathrm{calib}}$ [GeV]"
 
 
 def plot_m1(c, r):
-    """P(pT_calib bin | raw bin) of the jets, 0-60%, as applied to the cones and the jets of S2 / F1; raw on x (input),
-    calibrated on y (output). Colour bar, then the text in a column right of the axes."""
+    """P(pT_calib bin | raw bin) of the cones, 0-60% (h2ConeCalibRawPt: cones with raw pT > 0, calibrated pT 10-110 GeV):
+    what the jet energy scale does to the cones of S2 / F1. Raw on x (input), calibrated on y (output); raw columns below
+    the raw completeness edge of the jets are not drawn (part of their cones fall below the 10 GeV axis, so their
+    normalization would be off). Colour bar, then the text in a column right of the axes."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(20, 11))
-    T = fk.transfer(r)[:, 1:-1]                                                       # raw bins without flow
+    m = fk.t[f"cmap_{r}"]                                                             # (calib + 2, raw + 2)
+    T = np.nan_to_num(div(m[1:-1], m.sum(0)[None, :]))[:, 1:-1]                       # raw bins without flow
+    T[:, fk.raw_map_edges[:-1] < fk.complete[r]] = 0
     im = ax.pcolormesh(fk.raw_map_edges, fk.calib_edges, np.where(T > 0, T, np.nan), cmap="viridis",
                        norm=matplotlib.colors.LogNorm(1e-3, 1), rasterized=True)
-    ax.axvspan(-10, fk.complete[r], color="0.6", alpha=0.35, lw=0, zorder=3)
-    ax.axhline(fk.calib_complete[r], color="red", linestyle="--", linewidth=2)
     ax.plot([0, CALIB_MAX], [0, CALIB_MAX], color="0.4", linestyle=":", linewidth=2)
     ax.set_xlim(0, 45)
     ax.set_ylim(fk.calib_edges[0], CALIB_MAX)
-    ax.set_xlabel(f"Jet {RAW_PT}", fontsize=24)
-    ax.set_ylabel(f"Jet {CALIB_PT}", fontsize=24)
+    ax.set_xlabel(f"Cone {RAW_PT}", fontsize=24)
+    ax.set_ylabel(f"Cone {CALIB_PT}", fontsize=24)
     ax.tick_params(labelsize=22)
     cb = fig.colorbar(im, ax=ax, pad=0.015)
     cb.set_label(r"$P(p_{T}^{\mathrm{calib}}\ \mathrm{bin}\ |\ \mathrm{raw}\ p_{T}\ \mathrm{bin})$", fontsize=24)
     cb.ax.tick_params(labelsize=20)
-    info(fig, [f"Raw to calibrated jet pT, R = {RADII[r]['r']:g}", rf"Jets in $|\eta| < {RADII[r]['eta_max']:g}$, 0-60%",
-               *STATUS_LINES, "Each raw bin normalized to 1", "Dotted: raw = calibrated",
-               f"Grey: jet sample incomplete", rf"(raw $p_{{T}} < {fk.complete[r]:g}$ GeV; only", r"$p_{T}^{\mathrm{calib}} \geq 10$ GeV stored)",
-               rf"Dashed: $p_{{T}}^{{\mathrm{{calib}}}} = {fk.calib_complete[r]:g}$ GeV, above it", "only complete raw bins"],
+    info(fig, [f"Raw to calibrated cone pT, R = {RADII[r]['r']:g}", rf"Cones in $|\eta| < {RADII[r]['eta_max']:g}$, 0-60%",
+               *STATUS_LINES, "Each cone calibrated as a jet of", r"its raw $p_{T}$ at its $\eta$ and the vertex",
+               r"(jet energy scale: 4 $\eta$ bins)", "Each raw bin normalized to 1", "Dotted: raw = calibrated",
+               rf"Raw $p_{{T}} < {fk.complete[r]:g}$ GeV not drawn", r"(some cones below 10 GeV calibrated)"],
          x=0.66, y=0.93, fs=21)
     c.header(ax, r)
     fig.subplots_adjust(left=0.08, right=0.64, bottom=0.11, top=0.93)
@@ -676,31 +709,28 @@ def plot_m1(c, r):
 
 
 def plot_s2(c, r):
-    """S1 vs calibrated pT: in-time jets, cones and mirrored cones (x N_ind) per GeV, all mapped with M1 (0-60%)."""
+    """S1 vs calibrated pT: in-time jets, cones and mirrored cones (x N_ind) per GeV, 1 GeV bins; the cones at their own
+    calibrated pT, the jets at their stored one (complete from 10 GeV)."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
-    e = fk.calib_edges
-    w = np.diff(e)
     for (lo, hi), ax in zip(CENT20, axes.flat):
         for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
                                  (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
-            cn = fk.to_calib(r, fk.cone_counts(r, lo, hi, mirror))[0]
-            ax.stairs(np.where(cn > 0, cn * fk.n_ind(r) / w, np.nan), e, color=col, linewidth=2, label=lab)
-        j = fk.to_calib(r, fk.jets(r, "tw", lo, hi))[0]
-        ax.stairs(np.where(j > 0, j / w, np.nan), e, color="black", linewidth=2, label=SEL_LABEL["tw"])
-        ax.axvspan(e[0], fk.calib_complete[r], color="0.85", lw=0, zorder=0)
+            e, cn = fk.cal_1gev(fk.cones_calib(r, lo, hi, mirror))
+            ax.stairs(np.where(cn > 0, cn * fk.n_ind(r) / np.diff(e), np.nan), e, color=col, linewidth=2, label=lab)
+        e, j = fk.cal_1gev(fk.jets_calib(r, "tw", lo, hi))
+        ax.stairs(np.where(j > 0, j / np.diff(e), np.nan), e, color="black", linewidth=2, label=SEL_LABEL["tw"])
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
         ax.set_xlabel(f"Jet {CALIB_PT}")
-    axes[0].set_xlim(e[0], CALIB_MAX)
+    axes[0].set_xlim(fk.calib_complete[r], CALIB_MAX)
     axes[0].set_ylim(1, 1e11)
     em = RADII[r]["eta_max"]
     info(axes[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
                    *STATUS_LINES, r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
                    rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {RADII[r]['r']:g}^{{2}}) = {fk.n_ind(r):.1f}$",
-                   r"Cones and jets: raw $p_{T}$ mapped with", r"$P(p_{T}^{\mathrm{calib}}\,|\,\mathrm{raw}\ p_{T})$ of the jets",
-                   "Grey: from incomplete raw bins"], x=1.04, y=1.0, fs=21)
+                   *CALIB_LINES[1:]], x=1.04, y=1.0, fs=21)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=21, frameon=False, handlelength=1.8,
                    labelspacing=0.3)
     axes[0].set_ylabel("Jets (or cones) per GeV")
@@ -709,13 +739,13 @@ def plot_s2(c, r):
     c.save(fig, f"spectra/S2_spectra_calib_{r}.png", adjust=False)
 
 
-CALIB_LINES = [r"In-time jets, 1 GeV $p_{T}^{\mathrm{calib}}$ bins", r"Cones and jets: raw $p_{T}$ mapped with",
-               r"$P(p_{T}^{\mathrm{calib}}\,|\,\mathrm{raw}\ p_{T})$ of the jets, 0-60%"]
+CALIB_LINES = [r"In-time jets, 1 GeV $p_{T}^{\mathrm{calib}}$ bins", "Cones calibrated as jets of the same",
+               r"raw $p_{T}$, $\eta$ and vertex"]
 
 
 def plot_ratio_calib(c, r, mirror=False):
     """F1 (cones) / F4 (mirrored cones): F0 / F3 vs calibrated pT, x N_ind / in-time jets in 1 GeV calibrated bins per
-    20% class, both mapped with M1; classes offset by 0.2 GeV."""
+    20% class, cones and jets at their calibrated pT; classes offset by 0.2 GeV."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(20, 10))
@@ -731,7 +761,7 @@ def plot_ratio_calib(c, r, mirror=False):
     ax.set_ylabel(RATIO_LAB[mirror], fontsize=24)
     ax.tick_params(labelsize=22)
     info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, *CALIB_LINES, *(MIRROR_LINES if mirror else []),
-              "Poisson errors; bins with < 10 cones", "(effective, after the mapping) not drawn"], x=1.03, y=1.0, fs=21)
+              *ERR_LINES], x=1.03, y=1.0, fs=21)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
               labelspacing=0.25)
     c.header(ax, r)
@@ -765,7 +795,7 @@ def plot_ratio_radii(c, mirror=False):
     axes[0].set_ylabel(RATIO_LAB[mirror], fontsize=24)
     info(axes[2], [RATIO_TITLE[mirror], "Random cones and anti-kt jets", *STATUS_LINES, *CALIB_LINES,
                    r"$N_{\mathrm{ind}} = 2\pi \cdot 2\eta_{\mathrm{max}}\,/\,\pi R^{2}$", *(MIRROR_LINES if mirror else []),
-                   "Poisson errors; bins with < 10 cones", "(effective, after the mapping) not drawn"], x=1.04, y=1.0, fs=21)
+                   *ERR_LINES], x=1.04, y=1.0, fs=21)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
                    labelspacing=0.3)
     c.header(axes[2])
@@ -1049,7 +1079,7 @@ class EPMod:
         a_sub, a_sub_e = self.a_true("sub", r, "NS", lo, hi, w=wj)
         a_uns, a_uns_e = self.a_true("unsub", r, "NS", lo, hi, w=wj)
         num, den, den_all = self.fake_calib(r, ic, a_sub)
-        e, cn, cv, j, jv = self.fk.ratio_calib(r, lo, hi, True)
+        e, cn, cv, j, jv = self.fk.ratio_calib_map(r, lo, hi, True)
         V0, beta, beta_e = self.var_mod(r, lo, hi)
         V0l, betal, betal_e = self.var_mod(r, lo, hi, left=True)
         rows = []
@@ -1430,37 +1460,53 @@ def summary(c):
     f4a = pr["f4a"]
     ok = np.isfinite(f4a)
     print(f"f4a event counts found for {ok.sum()} of {len(f4a)} runs")
-    idx = fk.map_index()
     for r in RADII:
-        print(f"{r}: cones kept {fk.cones(r, 0, N_CENT).sum():,.0f}, cut by |eta| {t[f'etacut_{r}'].sum():,.0f}, "
+        n_cones = fk.cones(r, 0, N_CENT).sum()
+        print(f"{r}: cones kept {n_cones:,.0f}, cut by |eta| {t[f'etacut_{r}'].sum():,.0f}, "
               f"outside the vertex range {t[f'outrange_{r}'].sum():,.0f}; raw pT complete above {fk.complete[r]:g} GeV, "
-              f"calibrated above {fk.calib_complete[r]:g} GeV")
+              f"calibrated above {fk.calib_complete[r]:g} GeV (with the jet map: {fk.map_complete[r]:g} GeV)")
+        # direct calibration: the JES closure of Jet-RCone, every cone in both calibrated hists, no jet below the cut
+        checked, bad = t[f"jesclos_{r}"]
+        n_cal = fk.cones_calib(r, 0, N_CENT).sum()
+        n_mir = fk.cones_calib(r, 0, N_CENT, True).sum()
+        jall = fk.jets_calib(r, "all", 0, N_CENT)
+        j_below = jall[:1 + np.searchsorted(fk.cal_edges, JET_CALIB_MIN)].sum()
+        print(f"  JES closure: {checked:,.0f} jets checked, {bad:,.0f} disagree; cones in the calibrated / mirrored hists "
+              f"{n_cal:,.0f} / {n_mir:,.0f} (all cones {n_cones:,.0f}); jets below {JET_CALIB_MIN:g} GeV calibrated: "
+              f"{j_below:,.0f}")
+        # the jets' calibrated spectrum, direct vs the jet map's own projection (1 GeV bins of the map)
+        e1, j1 = fk.cal_1gev(jall)
+        i0 = int(np.searchsorted(e1, fk.calib_edges[0]))
+        nb = len(fk.calib_edges) - 1
+        direct = j1[i0:i0 + nb]
+        proj = t[f"map_{r}"].sum(0)[1:-1].sum(1)
+        print(f"  jets {fk.calib_edges[0]:g}-{fk.calib_edges[-1]:g} GeV calibrated, direct vs map projection: "
+              f"max |diff| {np.abs(direct - proj).max():.0f} of {proj.sum():,.0f}")
         m = t[f"map_{r}"].sum(0)[1:-1, 1:-1]
         cc = 0.5 * (fk.calib_edges[1:] + fk.calib_edges[:-1])
         rc = 0.5 * (fk.raw_map_edges[1:] + fk.raw_map_edges[:-1])
-        below = m[cc[:, None] < rc[None, :] - 1.0].sum()
-        print(f"  jets with pT_calib < raw pT - 1 GeV: {below:,.0f} of {m.sum():,.0f}")
-        empty = fk.transfer(r).sum(0)[idx] == 0
-        above = fk.centers >= fk.complete[r]
-        for ic, (lo, hi) in [(None, (0, N_CENT))] + list(enumerate(CENT20)):
-            # all jets mapped with the 0-60% map vs the direct calibrated spectrum, complete calibrated bins with > 100
-            # jets: closure for 0-60%, the per-class map difference for the 20% classes
-            mapped = fk.to_calib(r, fk.jets(r, "all", lo, hi))[0]
-            m_c = t[f"map_{r}"].sum(0) if ic is None else t[f"map_{r}"][ic]
-            direct = m_c[1:-1].sum(1)
-            sel = (fk.calib_edges[:-1] >= fk.calib_complete[r]) & (direct > 100)
-            q = mapped[sel] / direct[sel]
-            # cones above the raw edge in raw bins without jets: not mapped
-            cn = fk.cones(r, lo, hi)
-            print(f"  {lo}-{hi}%: all jets mapped / direct {q.min():.4f}-{q.max():.4f}; cones above raw "
-                  f"{fk.complete[r]:g} GeV in raw bins without jets: {cn[empty & above].sum():.0f} of {cn[above].sum():,.0f}")
+        print(f"  jets with pT_calib < raw pT - 1 GeV: {m[cc[:, None] < rc[None, :] - 1.0].sum():,.0f} of {m.sum():,.0f}")
+        # the calibrated cone/jet ratio with the jet map (until 12-11-26) over the direct one, 1 GeV bins from the map's
+        # complete edge to 40 GeV with > 100 cones
+        for lo, hi in CENT20:
+            e, cn, cv, j, jv = fk.ratio_calib(r, lo, hi)
+            em, cm, cmv, jm, jmv = fk.ratio_calib_map(r, lo, hi)
+            v = ratio(r, cn, cv, j, jv)[0]
+            vm = ratio(r, cm, cmv, jm, jmv)[0]
+            k0 = int(np.searchsorted(e, em[0]))
+            v, cn, eb = v[k0:k0 + len(em) - 1], cn[k0:k0 + len(em) - 1], em[:-1]
+            sel = (eb >= fk.map_complete[r]) & (eb < 40) & (cn > 100)
+            q = vm[sel] / v[sel]
+            at = ", ".join(f"{x:g}: {vm[eb == x][0] / v[eb == x][0]:.3f}" for x in (12, 15, 20, 25, 30) if (sel & (eb == x)).any())
+            print(f"  {lo}-{hi}%: cone/jet ratio map / direct, {fk.map_complete[r]:g}-40 GeV: median {np.median(q):.3f}, "
+                  f"range {q.min():.3f}-{q.max():.3f} ({at})")
     lumi = pr["lumi"]
     return float(np.nansum(lumi)) if np.isfinite(lumi).any() else None
 
 
 def main():
     parser = argparse.ArgumentParser(description="Random cones vs jets at raw and calibrated pT (tasks/jet-random-cone-fakes.md)")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-11-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-13-26/test.list"),
                         help="List of Jet-RCone ROOT files named <run>.root (default: %(default)s)")
     parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-08-26/test.list"),
                         help="List of the f4a hist files <run>.root, for hLuminosity and the event count (default: %(default)s)")
