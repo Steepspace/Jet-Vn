@@ -52,8 +52,11 @@ Outputs, under --output-dir:
   composition/W1_spectrum_<r>.png       spectrum shapes and local slopes: data, overlay unmatched, matched by truth selection
   composition/W2_bias_vs_ue_share.png   bias of the matched jets vs reco - truth pT (reco 15-30 GeV), iter and iternf
   composition/O5_composition_<r>.png    bias and flow - no flow per truth selection and for the mix, vs the data
+  centrality/O6_v2_vs_cent_<r>.png      v2 vs 10% class per pT window: all reco jets (iter x data Q), the truth jets (data
+                                        and data+MC Q) and the data in-time v2 (all runs), in one row
   csv/v2_overlay.csv             every v2 (kind, jet, Q, radius, match, pairing, class, window)
   csv/v2_composition.csv         bias, no-flow v2 and gap per truth selection, the mix (f and its bias), the data
+  csv/v2_vs_cent.csv             the O6 values
 """
 
 import argparse
@@ -127,6 +130,9 @@ COMBO_STYLE = {("iter", "qdata"): dict(color="black", fmt="o"), ("iteremb", "qem
 MATCH_STYLE = {"all": dict(color="black", fmt="o", label="All reco jets"),
                "matched": dict(color="#e41a1c", fmt="s", mfc="none", label="Matched to a truth jet"),
                "unmatched": dict(color="#377eb8", fmt="^", mfc="none", label="Unmatched (mostly the data event's own jets)")}
+CENT10 = tuple((c, c + 10) for c in range(0, N_CENT, 10))
+CENT_WINDOWS = WINDOWS[:3]                                 # O6 (v2 vs centrality): 15-30 GeV (above, errors 0.05-0.13)
+O6_YLIM = (-0.2, 0.47)
 YLIM = (-0.2, 0.5)
 O3_YLIM = {"r02": ((-0.12, 0.38), (-0.35, 0.1)), "r03": ((-0.12, 0.45), (-0.45, 0.1))}   # (top, bottom) of O3
 OVERLAY_LINES = ["PYTHIA8 Jet10 + Jet20 in data", rf"(run {RUN}), embedded at random", r"angles: true $v_{2} = 0$"]
@@ -350,8 +356,8 @@ class Composition:
         return out
 
 
-def read_data_v2(path):
-    """In-time data v2 (flattened Q, opposite side, global reference flow, 20% classes) of plot_jet_v2.py:
+def read_data_v2(path, width=20):
+    """In-time data v2 (flattened Q, opposite side, global reference flow, classes of `width`%) of plot_jet_v2.py:
     {(jet, radius, cent_lo, pt_lo): (v2, err)}."""
     out = {}
     if not path.exists():
@@ -360,7 +366,7 @@ def read_data_v2(path):
     with path.open() as fh:
         for row in csv.DictReader(fh):
             if (row["jets"], row["level"], row["pairing"], row["with_ffail"], row["with_v2cut"], row["ref_norm"],
-                    row["class_width"]) == ("tw", "flat", "opp", "0", "0", "global", "20"):
+                    row["class_width"]) == ("tw", "flat", "opp", "0", "0", "global", str(width)):
                 out[(row["jet"], row["radius"], int(row["cent_lo"]), int(float(row["pt_lo"])))] = (float(row["v2"]), float(row["v2_err"]))
     return out
 
@@ -541,6 +547,82 @@ def plot_o4(c):
     save_fig(fig, c.out / "truth/O4_truth_closure.png", c.save_pdf)
     plt.close(fig)
     return chi
+
+
+def plot_o6(c, r):
+    """v2 vs centrality (10% classes), one panel per pT window: all reco jets (iter x data Q), the truth jets (data Q
+    and data+MC Q) and the data in-time v2 (all runs)."""
+    x = np.array([(a + b) / 2 for a, b in CENT10])
+    xe = np.array([(b - a) / 2 for a, b in CENT10])
+    fig, axs = row_fig()
+    fig.set_size_inches(28, 10)
+    handles, labels = [], []
+    truth_sty = {"qdata": dict(color="#e41a1c", fmt="s", mfc="none", label="Overlay: truth jets, data sEPD Q"),
+                 "qemb": dict(color="#377eb8", fmt="D", mfc="none", label="Overlay: truth jets, data+MC sEPD Q")}
+    for j, w in enumerate(CENT_WINDOWS):
+        ax = axs[0, j]
+        v, e = jk(np.stack([c.sp.v2("reco", ("iter", "qdata", r), cl, w) for cl in CENT10], axis=-1))
+        h = draw(ax, x, v, e, off=-0.9, xerr=xe, clip=O6_YLIM, color="black", fmt="o")
+        if j == 0:
+            handles.append(h)
+            labels.append("Overlay: all reco jets, data sEPD Q")
+        for i, (q, st) in enumerate(truth_sty.items()):
+            st = dict(st)
+            lab = st.pop("label")
+            v, e = jk(np.stack([c.sp.v2("truth", (q, r), cl, w) for cl in CENT10], axis=-1))
+            h = draw(ax, x, v, e, off=-0.3 + 0.6 * i, clip=O6_YLIM, **st)
+            if j == 0:
+                handles.append(h)
+                labels.append(lab)
+        d = np.array([c.data10.get(("iter", r, cl[0], w[0]), (np.nan, np.nan)) for cl in CENT10])
+        h = draw(ax, x, d[:, 0], d[:, 1], off=0.9, clip=O6_YLIM, fmt="*", color="0.45", markersize=15)
+        if j == 0:
+            handles.append(h)
+            labels.append("Data (all runs), in-time jets")
+        ax.set_title(rf"{w[0]}-{w[1]} GeV", fontsize=28, weight="bold", pad=10)
+        ax.set_xlabel("Centrality [%]", fontsize=26)
+        ax.axhline(0, color="gray", linestyle=":")
+        ax.set_xlim(0, N_CENT)
+        ax.set_xticks([0, 10, 20, 30, 40, 50])
+        ax.tick_params(labelsize=20)
+    axs[0, 0].set_ylim(*O6_YLIM)
+    axs[0, 0].set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$", fontsize=26)
+    fig.subplots_adjust(left=0.06, right=0.74, bottom=0.11, top=0.91)
+    leg = fig.legend(handles, labels, loc="upper left", bbox_to_anchor=(0.755, 0.91), fontsize=20, frameon=False,
+                     handletextpad=0.3, borderaxespad=0)
+    fig.canvas.draw()
+    top = leg.get_window_extent().transformed(fig.transFigure.inverted()).y0 - 0.03
+    lines = [f"Jet v2 vs centrality, R = {RADII[r]['r']:g}", *OVERLAY_LINES, "",
+             r"Reco jets: $p_{T}^{\mathrm{calib}}$ window, data", "sEPD plane, matched + unmatched",
+             r"Truth jets: truth $p_{T}$ window", "(data Q: must be 0)",
+             rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", *EVENT_LINES, "",
+             f"Jackknife errors ({c.sp.G} groups)"]
+    info_lines(fig, lines, 0.76, top, 19)
+    add_header(axs[0, -1], RUN, RADII[r]["r"], None)
+    save_fig(fig, c.out / f"centrality/O6_v2_vs_cent_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
+def write_cent_csv(c):
+    """v2 vs 10% class (O6): all reco jets (iter x data Q) and truth jets (both Q), and the data in-time v2."""
+    out = c.out / "csv"
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for r in RADII:
+        for w in CENT_WINDOWS:
+            for cl in CENT10:
+                base = {"radius": r, "pt_lo": w[0], "pt_hi": w[1], "cent_lo": cl[0], "cent_hi": cl[1]}
+                for kind, key, lab in (("reco", ("iter", "qdata", r), "reco_all"), ("truth", ("qdata", r), "truth_qdata"),
+                                       ("truth", ("qemb", r), "truth_qemb")):
+                    v, e = jk(c.sp.v2(kind, key, cl, w))
+                    rows.append({**base, "jets": lab, "v2": v, "v2_err": e})
+                d = c.data10.get(("iter", r, cl[0], w[0]), (np.nan, np.nan))
+                rows.append({**base, "jets": "data_in_time", "v2": d[0], "v2_err": d[1]})
+    with (out / "v2_vs_cent.csv").open("w", newline="") as fh:
+        wr = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        wr.writeheader()
+        wr.writerows(rows)
+    print(f"Saved: {out / 'v2_vs_cent.csv'}")
 
 
 def plot_q1(c):
@@ -832,6 +914,7 @@ def main():
     parser.add_argument("--data-spectrum", type=Path, default=DATA_SPEC_CSV,
                         help="Data jets per class and pT window, timing_kept.csv of plot_jet_v2.py (default: %(default)s)")
     parser.add_argument("--composition-only", action="store_true", help="Only the truth composition (W1, W2, O5, its CSV)")
+    parser.add_argument("--cent-only", action="store_true", help="Only the v2 vs centrality (O6, its CSV)")
     parser.add_argument("--groups", type=int, default=20, help="Jackknife groups of jobs (default: %(default)s)")
     parser.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel workers (default: %(default)s)")
     parser.add_argument("--save-pdf", action="store_true", help="Save PDF versions in addition to PNG")
@@ -869,6 +952,12 @@ def main():
     data = read_data_v2(args.data_v2)
     c = Ctx(sp, args.output_dir, args.save_pdf, data, read_step1(args.step1),
             Composition(sp, data, read_data_spectrum(args.data_spectrum)))
+    c.data10 = read_data_v2(args.data_v2, width=10)
+    if args.cent_only:
+        for r in RADII:
+            plot_o6(c, r)
+        write_cent_csv(c)
+        return
     if args.composition_only:
         comp_summary(c)
         plot_w2(c)
@@ -889,8 +978,10 @@ def main():
         plot_o3(c, r)
         plot_w1(c, r)
         plot_o5(c, r)
+        plot_o6(c, r)
     write_csv(c)
     write_comp_csv(c)
+    write_cent_csv(c)
 
 
 if __name__ == "__main__":
