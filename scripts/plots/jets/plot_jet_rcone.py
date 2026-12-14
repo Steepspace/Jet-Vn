@@ -25,7 +25,8 @@ Jet-RCone with the jet energy scale of the trees (the legacy JetCalib functions,
 eta and the event vertex, as a jet of that raw pT would be; the jets are at their stored calibrated pT (Jet-RCone checks
 that f of the raw pT gives it back: hJesClosure, printed). Only cones with raw pT > 0 are calibrated (f has poles at
 negative pT); the mirrored cones are calibrated at |raw pT|. The trees keep jets with calibrated pT >= 10 GeV, so the
-calibrated jet spectrum is complete from 10 GeV. Until 12-11-26 the cones were moved to calibrated pT with the
+calibrated jet spectrum is complete from 10 GeV. The R = 0.2 calibrated plots start at 12 GeV (CALIB_START: a jet-side step at
+11-12 GeV, likely the 7 GeV seed threshold of the iterative subtraction), R = 0.3 at 10 GeV. Until 12-11-26 the cones were moved to calibrated pT with the
 P(pT_calib bin | raw bin) map of the jets, 0-60% (h2JetCalibRawPt); the event-plane section still uses that map, and the
 summary prints the calibrated cone/jet ratio with the map over the direct one.
 
@@ -99,6 +100,10 @@ from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 CACHE_VERSION = 4                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2;
                                                            # 4: calibrated cones and jets
 JET_CALIB_MIN = 10.0                                       # the trees keep jets with calibrated pT >= this [GeV]
+# Start of the calibrated plots and CSV rows per radius [GeV]. R = 0.2: 12 GeV, not 10: its jets dip at 11-12 GeV
+# calibrated and pile up at 12-13 GeV (the cones do not), likely the 7 GeV seed-jet threshold of the iterative
+# subtraction (raw 7 GeV = 11.3-11.9 GeV calibrated); R = 0.3 is smooth from 10 GeV
+CALIB_START = {"r02": 12.0}
 
 N_CENT = 60                                                # 1% bins, 0-60%
 CENT10 = tuple((c, c + 10) for c in range(0, 60, 10))      # cone_stats.csv only
@@ -292,6 +297,7 @@ class Fakes:
             sys.exit("The calibrated pT axis does not rebin to 1 GeV")
         self.complete = {r: self.raw_complete(r) for r in RADII}
         self.calib_complete = {r: JET_CALIB_MIN for r in RADII}                       # direct: complete from the cut
+        self.calib_start = {r: max(JET_CALIB_MIN, CALIB_START.get(r, 0.0)) for r in RADII}   # calibrated plots, CSV
         self.map_complete = {r: self.calib_complete_edge(r) for r in RADII}           # with the jet map
 
     def events(self, lo, hi):
@@ -724,7 +730,7 @@ def plot_s2(c, r):
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
         ax.set_xlabel(f"Jet {CALIB_PT}")
-    axes[0].set_xlim(fk.calib_complete[r], CALIB_MAX)
+    axes[0].set_xlim(fk.calib_start[r], CALIB_MAX)
     axes[0].set_ylim(1, 1e11)
     em = RADII[r]["eta_max"]
     info(axes[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
@@ -752,11 +758,11 @@ def plot_ratio_calib(c, r, mirror=False):
     pts = []
     for i, (lo, hi) in enumerate(CENT20):
         e, cn, cv, j, jv = fk.ratio_calib(r, lo, hi, mirror)
-        sel = (e[:-1] >= fk.calib_complete[r]) & (e[1:] <= CALIB_MAX)
+        sel = (e[:-1] >= fk.calib_start[r]) & (e[1:] <= CALIB_MAX)
         pts.append(draw_ratio(ax, r, 0.5 * (e[1:] + e[:-1]), cn, cv, j, jv, sel, (i - 1) * 0.2, mirror,
                               color=COL20[i], label=f"{lo}-{hi}%"))
-    ax.set_xlim(fk.calib_complete[r], RATIO_CALIB_MAX)
-    ratio_axes(ax, mirror, pts, fk.calib_complete[r])
+    ax.set_xlim(fk.calib_start[r], RATIO_CALIB_MAX)
+    ratio_axes(ax, mirror, pts, fk.calib_start[r])
     ax.set_xlabel(f"Jet {CALIB_PT}", fontsize=24)
     ax.set_ylabel(RATIO_LAB[mirror], fontsize=24)
     ax.tick_params(labelsize=22)
@@ -776,12 +782,12 @@ def plot_ratio_radii(c, mirror=False):
     fk = c.fk
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
-    start = max(fk.calib_complete.values())
+    start = min(fk.calib_start.values())
     pts = []
     for (lo, hi), ax in zip(CENT20, axes):
         for k, r in enumerate(RADII):
             e, cn, cv, j, jv = fk.ratio_calib(r, lo, hi, mirror)
-            sel = (e[:-1] >= fk.calib_complete[r]) & (e[1:] <= CALIB_MAX)
+            sel = (e[:-1] >= fk.calib_start[r]) & (e[1:] <= CALIB_MAX)
             pts.append(draw_ratio(ax, r, 0.5 * (e[1:] + e[:-1]), cn, cv, j, jv, sel, (k - 0.5) * 0.3, mirror,
                                   color=R_COLOR[r], fmt=R_MARKER[r], markersize=8,
                                   label=rf"$R = {RADII[r]['r']:g}$, $|\eta| < {RADII[r]['eta_max']:g}$"))
@@ -1422,7 +1428,7 @@ def write_csvs(c):
         for ic, (lo, hi) in enumerate(CENT20):
             for kind, (e, cn, cv, j, jv), start, stop in (
                     ("raw", fk.ratio_raw(r, lo, hi), fk.complete[r], RAW_MAX),
-                    ("calib", fk.ratio_calib(r, lo, hi), fk.calib_complete[r], CALIB_MAX)):
+                    ("calib", fk.ratio_calib(r, lo, hi), fk.calib_start[r], CALIB_MAX)):
                 v, ve = ratio(r, cn, cv, j, jv)
                 _, mn, mv, _, _ = fk.ratio_raw(r, lo, hi, True) if kind == "raw" else fk.ratio_calib(r, lo, hi, True)
                 mr, mre = ratio(r, mn, mv, j, jv)
@@ -1442,7 +1448,7 @@ def write_csvs(c):
         for lo, hi in CENT10 + CENT20 + ((0, 60),):
             st = fk.cone_stats(r, lo, hi)
             rows.append({"radius": r, "cent_lo": lo, "cent_hi": hi, **st, "raw_complete": fk.complete[r],
-                         "calib_complete": fk.calib_complete[r]})
+                         "calib_complete": fk.calib_complete[r], "calib_start": fk.calib_start[r]})
     with (out / "cone_stats.csv").open("w", newline="") as fh:
         wr = csv.DictWriter(fh, fieldnames=list(rows[0]))
         wr.writeheader()
@@ -1464,7 +1470,7 @@ def summary(c):
         n_cones = fk.cones(r, 0, N_CENT).sum()
         print(f"{r}: cones kept {n_cones:,.0f}, cut by |eta| {t[f'etacut_{r}'].sum():,.0f}, "
               f"outside the vertex range {t[f'outrange_{r}'].sum():,.0f}; raw pT complete above {fk.complete[r]:g} GeV, "
-              f"calibrated above {fk.calib_complete[r]:g} GeV (with the jet map: {fk.map_complete[r]:g} GeV)")
+              f"calibrated above {fk.calib_complete[r]:g} GeV, plotted from {fk.calib_start[r]:g} GeV (with the jet map: {fk.map_complete[r]:g} GeV)")
         # direct calibration: the JES closure of Jet-RCone, every cone in both calibrated hists, no jet below the cut
         checked, bad = t[f"jesclos_{r}"]
         n_cal = fk.cones_calib(r, 0, N_CENT).sum()
