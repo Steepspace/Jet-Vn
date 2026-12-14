@@ -77,6 +77,7 @@ in-time jets have none):
   timing_cut/T2_<r>.png                       v2 vs pT window per 20% class, all and in time, and in time - all
   timing_cut/T3_kept_<r>.png                  in-time fraction of the jets vs pT_calib (the windows, 60-100, >= 100) per 20% class (selected and calo v2 cut events)
   timing_cut/T4_tcorr_<r>.png                 t - t0 - f(x) per pT class and 20% class, with the window
+  timing_cut/T5_spectra_<r>.png               pT_calib spectrum (jets per GeV) of all and in-time jets at 0-60%, and in time / all
   calo_v2_cut/W1_calo_v2.png                  calo v2 (flow subtraction): cut fraction per 1% bin, distributions per 10% class, per run
   calo_v2_cut/W2_leadpt_<r>.png               calo v2 vs leading-jet pT_calib per 20% class (before the cut)
   calo_v2_cut/W2_cutfrac_<r>.png              fraction of events cut vs leading-jet pT_calib per 20% class
@@ -589,6 +590,7 @@ def jet_line(r, lo, hi=np.inf):
     return rf"Jets: $|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$, ${pt}$ GeV"
 
 
+T_CORR = r"$t_{\mathrm{jet}}^{\mathrm{corr}} - t_{0}^{\mathrm{MBD}}$"   # jet time corrected by f(x), minus the MBD t0
 ALL_JETS_LINE = "All jets (no timing cut: stored for all jets only)"
 SP_LINE = r"SP: $\eta_{\mathrm{jet}} > 0$ with $Q_{S}$, $\eta_{\mathrm{jet}} < 0$ with $Q_{N}$"
 
@@ -695,7 +697,7 @@ class Ctx:
             return ""
         w = self.windows.get(r)
         win = rf"$\in [{w[0]:.2f}, {w[1]:.2f}]$ ns" if w else "in the dijet window"
-        return rf"In time: $t - t_{{0}} - f(x)$ {win}"
+        return rf"In time: {T_CORR} {win}"
 
 
 # Q: event terms
@@ -1068,7 +1070,7 @@ def side_lines(c, rs, legend=False):
     else:
         lines += [rf"$|\eta| < {RADII[r]['eta_max']:g}$ ($R = {RADII[r]['r']:g}$)" for r in rs] + [r"$E > 0$"]
     if c.sel == "tw":
-        lines += [r"In time: $t - t_{0} - f(x)$"]
+        lines += [rf"In time: {T_CORR}"]
         for r in rs:
             w = c.windows.get(r)
             win = rf"$\in [{w[0]:.2f}, {w[1]:.2f}]$ ns" if w else "in the dijet window"
@@ -2525,6 +2527,54 @@ def plot_t3(c, r):
     plt.close(fig)
 
 
+# T5 spectrum bins: 1 GeV to 40 GeV, 2 GeV to 60 GeV, 5 GeV to 100 GeV (the >= 100 GeV overflow left out)
+T5_EDGES = np.r_[np.arange(10, 40), np.arange(40, 60, 2), np.arange(60, 101, 5)].astype(float)
+
+
+def plot_t5(c, r):
+    """Jet pT_calib spectrum (jets per GeV) of all and in-time jets of the selected events at 0-60%, and in time / all."""
+    hep.style.use("ATLAS")
+    j, e = MAIN, T5_EDGES
+    idx = np.searchsorted(PT_LO[:-1], e[:-1])                              # first 1 GeV bin of each T5 bin
+    x, xw, dw = 0.5 * (e[1:] + e[:-1]), 0.5 * np.diff(e), np.diff(e)
+    cnt = {sel: np.add.reduceat(jet_counts(c, j, r, sel).sum(0)[:-1], idx) for sel in SELS}     # 0-60%, no overflow
+    fig, ax, axr = ratio_fig()
+    for sel in SELS:
+        ok = cnt[sel] > 0
+        ax.errorbar(x[ok], cnt[sel][ok] / dw[ok], yerr=np.sqrt(cnt[sel][ok]) / dw[ok], xerr=xw[ok],
+                    color="black" if sel == "all" else JET_COLOR[j], markersize=6, capsize=0, elinewidth=1.4,
+                    label=SEL_LABEL[sel], fmt="o" if sel == "all" else "s", mfc=sel_style(sel)["mfc"])
+    k, n = cnt["tw"], cnt["all"]
+    ok = n > 0
+    axr.errorbar(x[ok], k[ok] / n[ok], yerr=binom_err(k[ok], n[ok]), xerr=xw[ok], fmt="o", color=JET_COLOR[j],
+                 markersize=6, capsize=0, elinewidth=1.4)
+    ax.set_yscale("log")
+    ax.set_ylabel(r"Jets per GeV")
+    ev = "No flow failure" + (f", {V2_CUT['label']}" if V2_CUT["label"] else "")
+    tl = info(ax, ["0-60%", JET_LABEL[j], EVENT_LINES[0], ev, rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$",
+                   c.tline(r, "tw")],
+              x=0.96, ha="right", fs=19)
+    leg = ax.legend(loc="lower left", fontsize=19, frameon=False)
+    c.header(ax, r)
+    axr.set_ylim(0, 1.15)
+    axr.set_yticks([0.25, 0.5, 0.75, 1.0])                                  # no 0 label on the x labels
+    axr.axhline(1, color="gray", linestyle=":")
+    axr.set_ylabel("In time / all")
+    axr.set_xlabel(r"Jet $p_{T}^{\mathrm{calib}}$ [GeV]")
+    for a in (ax, axr):
+        a.set_xlim(e[0], e[-1])
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.09, top=0.95)
+    fig.canvas.draw()
+    ys = np.r_[cnt["all"][cnt["all"] > 0] / dw[cnt["all"] > 0], cnt["tw"][cnt["tw"] > 0] / dw[cnt["tw"] > 0]]
+    xs = np.r_[x[cnt["all"] > 0], x[cnt["tw"] > 0]]
+    fit_y(ax, xs, ys, ys, top=[tl], bottom=[leg], log=True)
+    ax.yaxis.set_major_locator(matplotlib.ticker.LogLocator(base=10, numticks=30))       # every decade labelled
+    ax.yaxis.set_minor_locator(matplotlib.ticker.LogLocator(base=10, subs=np.arange(2, 10), numticks=30))
+    ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    save_fig(fig, c.out / f"timing_cut/T5_spectra_{r}.png", c.save_pdf)
+    plt.close(fig)
+
+
 def plot_t4(c, r):
     """t - t0 - f(x) of the main jets of the selected events per pT class and 20% class, with the window."""
     hep.style.use("ATLAS")
@@ -2559,7 +2609,7 @@ def plot_t4(c, r):
             ax.text(0.04, 0.95, f"{JET_LABEL[j]}\n{cl[0]}-{cl[1]}%", transform=ax.transAxes, va="top", fontsize=15)
             ax.legend(loc="upper right", fontsize=10, frameon=False)
     for ax in axs[-1]:
-        ax.set_xlabel(r"$t - t_{0} - f(x)$ [ns]")
+        ax.set_xlabel(rf"{T_CORR} [ns]")
     for ax in axs[:, 0]:
         ax.set_ylabel("Probability density [1/ns]")
     lo_y, hi_y = axs[0, 0].get_ylim()
@@ -2975,6 +3025,7 @@ def main():
         plot_t2(c, r)
         plot_t3(c, r)
         plot_t4(c, r)
+        plot_t5(c, r)
         plot_w2(c, r)
         plot_w3(c, r)
         plot_w4(c, r)
