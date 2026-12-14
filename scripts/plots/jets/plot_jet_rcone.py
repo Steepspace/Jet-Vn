@@ -36,6 +36,7 @@ Errors (CSV): Poisson on the cone and jet counts, added in quadrature for the ra
 Outputs, under --output-dir:
   cones/C1_cone_pt_<r>.png          subtracted cone pT per 20% class (probability per GeV), with a Gaussian of the same mean
                                     and RMS
+  cones/C1b_cone_unsub_pt_<r>.png   C1 for the cones before the UE subtraction (unsubtracted cone pT)
   cones/C2_cone_width.png           RMS and mean of the subtracted cone pT, and the subtracted UE in the cone, vs centrality
   cones/C3_cone_position_<r>.png    cone eta-phi map and eta distribution with the acceptance and N_ind
   spectra/S1_spectra_<r>.png        jets per GeV, the cones and the mirrored cones (x N_ind) vs raw pT, per 20% class
@@ -295,6 +296,7 @@ class Fakes:
         self.t = inputs["tot"]
         lay = inputs["layout"]
         self.edges = lay["pt_edges"]
+        self.unsub_edges = lay["unsub_edges"]                                         # unsubtracted cones (0.5 GeV)
         self.centers = np.r_[-np.inf, 0.5 * (self.edges[1:] + self.edges[:-1]), np.inf]
         self.calib_edges = lay["calib_edges"]                                         # jet map (1 GeV, 10-110)
         self.raw_map_edges = lay["raw_map_edges"]
@@ -474,35 +476,53 @@ RAW_PT = r"$p_{T}$ (UE-subtracted, no JES) [GeV]"
 # Cones
 # ---------------------------------------------------------------------------------------------------------------------
 
-def plot_c1(c, r):
-    """Subtracted cone pT per 20% class; the description and the legend in a column right of the axes."""
+def plot_c1(c, r, unsub=False):
+    """Cone pT per 20% class (probability per GeV, 1 GeV bins), with a Gaussian of the same mean and RMS; the
+    description and the legend in a column right of the axes. unsub: the cones before the UE subtraction (C1b; own
+    axis, -30-150 GeV from Jet-RCone 12-14-26, 0-150 GeV before; the cones below its lower edge are in the underflow:
+    in the normalization, not in the mean and RMS)."""
     fk = c.fk
     hep.style.use("ATLAS")
     fig, ax = plt.subplots(figsize=(17, 9))
-    k = 4                                                                             # 1 GeV bins
-    e = fk.edges[::k]
+    e0 = fk.unsub_edges if unsub else fk.edges
+    k = round(1 / (e0[1] - e0[0]))                                                    # 1 GeV bins
+    e = e0[:len(e0) - (len(e0) - 1) % k][::k]
+    x0 = 0.5 * (e0[1:] + e0[:-1])
+    below = []
     for i, (lo, hi) in enumerate(CENT20):
-        cnt = fk.cones(r, lo, hi)
+        cnt = fk.t[f"unsub_{r}"][lo:hi].sum(0) if unsub else fk.cones(r, lo, hi)
         n_all = cnt.sum()
-        v = cnt[1:-1].reshape(-1, k).sum(1) / n_all / np.diff(e)
-        st = fk.cone_stats(r, lo, hi)
+        v = cnt[1:-1][:(len(e) - 1) * k].reshape(-1, k).sum(1) / n_all / np.diff(e)
+        if unsub:
+            w = cnt[1:-1]
+            mean = (w * x0).sum() / w.sum()
+            rms = np.sqrt((w * (x0 - mean) ** 2).sum() / w.sum())
+            sh = 100 * cnt[0] / n_all
+            below.append(f"{lo}-{hi}%: " + (f"{sh:.2g}%" if sh >= 0.01 else "< 0.01%"))
+        else:
+            st = fk.cone_stats(r, lo, hi)
+            mean, rms = st["mean"], st["rms"]
         ax.stairs(np.where(v > 0, v, np.nan), e, color=COL20[i], linewidth=2.5,
-                  label=rf"{lo}-{hi}%: $\mu$ = {st['mean']:.2f}, RMS = {st['rms']:.2f} GeV")
-        x = np.linspace(-30, 60, 600)
-        ax.plot(x, np.exp(-0.5 * ((x - st["mean"]) / st["rms"]) ** 2) / (np.sqrt(2 * np.pi) * st["rms"]), color=COL20[i],
+                  label=rf"{lo}-{hi}%: $\mu$ = {mean:.2f}, RMS = {rms:.2f} GeV")
+        x = np.linspace(-30, 100, 1300)
+        ax.plot(x, np.exp(-0.5 * ((x - mean) / rms) ** 2) / (np.sqrt(2 * np.pi) * rms), color=COL20[i],
                 linestyle=":", linewidth=1.8)
     ax.set_yscale("log")
-    ax.set_xlim(-20, 45)
+    ax.set_xlim(*((max(e0[0], -20), 80) if unsub else (-20, 45)))
     ax.set_ylim(1e-10, 3)
-    ax.set_xlabel(f"Cone {RAW_PT}")
+    ax.set_xlabel(r"Cone $p_{T}$ (no UE subtraction, no JES) [GeV]" if unsub else f"Cone {RAW_PT}")
     ax.set_ylabel("Probability per GeV")
-    info(ax, [f"Random cones, R = {RADII[r]['r']:g}", SUB_LINE, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+    sub = ["No UE subtraction", "(the towers before the subtraction)"] if unsub else [SUB_LINE]
+    extra = []
+    if unsub and e0[0] >= 0:                                                          # old axis: negative cones not drawn
+        extra = [f"Below {e0[0]:g} GeV (not drawn; in the", "normalization, not in the mean and RMS):", *below]
+    info(ax, [f"Random cones, R = {RADII[r]['r']:g}", *sub, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
               EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
-              "Dotted: Gaussian with the same", "mean and RMS"], x=1.03, y=1.0, fs=19)
+              "Dotted: Gaussian with the same", "mean and RMS", *extra], x=1.03, y=1.0, fs=19)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, 0.0), fontsize=18, frameon=False, handlelength=1.5)
     c.header(ax, r)
     fig.subplots_adjust(left=0.08, right=0.6, bottom=0.11, top=0.93)
-    c.save(fig, f"cones/C1_cone_pt_{r}.png", adjust=False)
+    c.save(fig, f"cones/C1b_cone_unsub_pt_{r}.png" if unsub else f"cones/C1_cone_pt_{r}.png", adjust=False)
 
 
 def plot_c2(c):
@@ -1539,7 +1559,7 @@ def summary(c):
 
 def main():
     parser = argparse.ArgumentParser(description="Random cones vs jets at raw and calibrated pT (tasks/jet-random-cone-fakes.md)")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-13-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-14-26/test.list"),
                         help="List of Jet-RCone ROOT files named <run>.root (default: %(default)s)")
     parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-08-26/test.list"),
                         help="List of the f4a hist files <run>.root, for hLuminosity and the event count (default: %(default)s)")
@@ -1609,6 +1629,7 @@ def main():
         plot_ratio_radii(c, mirror)
     for r in RADII:
         plot_c1(c, r)
+        plot_c1(c, r, unsub=True)
         plot_c3(c, r)
         plot_s1(c, r)
         for mirror in (False, True):
