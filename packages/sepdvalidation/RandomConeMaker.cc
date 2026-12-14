@@ -124,18 +124,40 @@ RandomCone RandomConeMaker::generate(
   cone.energy = 0.0;
 
   // Process all three calorimeters
+  std::array<double, 3> t_sum{};
+  std::array<double, 3> t_e_sum{};
   process_calorimeter(cemc_retower, m_geom_cemc, m_r_cemc, cone.eta, cone.phi, z_vrtx, cone.pt, cone.energy,
+                      cone.calo_energy[0], t_sum[0], t_e_sum[0],
                       save_tower_info ? &cone.emcal_tower_index : nullptr,
                       save_tower_info ? &cone.emcal_tower_energy : nullptr,
                       save_tower_info ? &cone.emcal_tower_pt : nullptr);
   process_calorimeter(hcalin, m_geom_hcalin, m_r_hcalin, cone.eta, cone.phi, z_vrtx, cone.pt, cone.energy,
+                      cone.calo_energy[1], t_sum[1], t_e_sum[1],
                       save_tower_info ? &cone.ihcal_tower_index : nullptr,
                       save_tower_info ? &cone.ihcal_tower_energy : nullptr,
                       save_tower_info ? &cone.ihcal_tower_pt : nullptr);
   process_calorimeter(hcalout, m_geom_hcalout, m_r_hcalout, cone.eta, cone.phi, z_vrtx, cone.pt, cone.energy,
+                      cone.calo_energy[2], t_sum[2], t_e_sum[2],
                       save_tower_info ? &cone.ohcal_tower_index : nullptr,
                       save_tower_info ? &cone.ohcal_tower_energy : nullptr,
                       save_tower_info ? &cone.ohcal_tower_pt : nullptr);
+
+  // cone time: energy-weighted over the towers above the timing threshold (NaN if none, as for the jets)
+  double t_all = 0.0;
+  double e_all = 0.0;
+  for (size_t i = 0; i < 3; ++i)
+  {
+    if (t_e_sum[i] > 0.0)
+    {
+      cone.t_calo[i] = t_sum[i] / t_e_sum[i];
+    }
+    t_all += t_sum[i];
+    e_all += t_e_sum[i];
+  }
+  if (e_all > 0.0)
+  {
+    cone.t = t_all / e_all;
+  }
 
   return cone;
 }
@@ -160,6 +182,9 @@ void RandomConeMaker::process_calorimeter(
     double z_vrtx,
     double &total_pt,
     double &total_energy,
+    double &calo_energy,
+    double &t_sum,
+    double &t_e_sum,
     std::vector<int> *tower_indices,
     std::vector<double> *tower_energies,
     std::vector<double> *tower_pts) const
@@ -225,6 +250,18 @@ void RandomConeMaker::process_calorimeter(
 
       total_energy += energy;
       total_pt += pt;
+      calo_energy += energy;
+
+      // timing: towers above the threshold with a finite time (17.6 ns per sample)
+      if (energy > m_timing_e_threshold)
+      {
+        double t = NS_PER_SAMPLE * tower->get_time();
+        if (std::isfinite(t))
+        {
+          t_sum += t * energy;
+          t_e_sum += energy;
+        }
+      }
 
       if (tower_indices)
       {

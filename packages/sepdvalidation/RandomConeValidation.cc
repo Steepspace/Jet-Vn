@@ -57,6 +57,13 @@ int RandomConeValidation::Init([[maybe_unused]] PHCompositeNode *topNode)
   tree->Branch("rcone_r02_energy", &m_data.r02.energy);
   tree->Branch("rcone_r02_sub1_pt", &m_data.r02.pt_sub1);
   tree->Branch("rcone_r02_sub1_energy", &m_data.r02.energy_sub1);
+  tree->Branch("rcone_r02_sub1_t", &m_data.r02.t_sub1);
+  tree->Branch("rcone_r02_sub1_t_emcal", &m_data.r02.t_calo_sub1[0]);
+  tree->Branch("rcone_r02_sub1_t_ihcal", &m_data.r02.t_calo_sub1[1]);
+  tree->Branch("rcone_r02_sub1_t_ohcal", &m_data.r02.t_calo_sub1[2]);
+  tree->Branch("rcone_r02_sub1_emcal_energy", &m_data.r02.calo_energy_sub1[0]);
+  tree->Branch("rcone_r02_sub1_ihcal_energy", &m_data.r02.calo_energy_sub1[1]);
+  tree->Branch("rcone_r02_sub1_ohcal_energy", &m_data.r02.calo_energy_sub1[2]);
 
   tree->Branch("rcone_r03_eta", &m_data.r03.eta);
   tree->Branch("rcone_r03_phi", &m_data.r03.phi);
@@ -64,6 +71,13 @@ int RandomConeValidation::Init([[maybe_unused]] PHCompositeNode *topNode)
   tree->Branch("rcone_r03_energy", &m_data.r03.energy);
   tree->Branch("rcone_r03_sub1_pt", &m_data.r03.pt_sub1);
   tree->Branch("rcone_r03_sub1_energy", &m_data.r03.energy_sub1);
+  tree->Branch("rcone_r03_sub1_t", &m_data.r03.t_sub1);
+  tree->Branch("rcone_r03_sub1_t_emcal", &m_data.r03.t_calo_sub1[0]);
+  tree->Branch("rcone_r03_sub1_t_ihcal", &m_data.r03.t_calo_sub1[1]);
+  tree->Branch("rcone_r03_sub1_t_ohcal", &m_data.r03.t_calo_sub1[2]);
+  tree->Branch("rcone_r03_sub1_emcal_energy", &m_data.r03.calo_energy_sub1[0]);
+  tree->Branch("rcone_r03_sub1_ihcal_energy", &m_data.r03.calo_energy_sub1[1]);
+  tree->Branch("rcone_r03_sub1_ohcal_energy", &m_data.r03.calo_energy_sub1[2]);
 
   if (m_do_detailed)
   {
@@ -203,6 +217,9 @@ int RandomConeValidation::process_event(PHCompositeNode *topNode)
   RandomCone cone_r02_sub1 = m_maker_r02.generate(cemc_retower_sub1, hcalin_sub1, hcalout_sub1, zvtx, m_do_detailed, cone_r02.eta, cone_r02.phi);
   m_data.r02.pt_sub1 = cone_r02_sub1.pt;
   m_data.r02.energy_sub1 = cone_r02_sub1.energy;
+  m_data.r02.t_sub1 = cone_r02_sub1.t;
+  m_data.r02.t_calo_sub1 = cone_r02_sub1.t_calo;
+  m_data.r02.calo_energy_sub1 = cone_r02_sub1.calo_energy;
   if (m_do_detailed)
   {
     m_data.r02.emcal_sub1_tower_energy = std::move(cone_r02_sub1.emcal_tower_energy);
@@ -218,6 +235,9 @@ int RandomConeValidation::process_event(PHCompositeNode *topNode)
   RandomCone cone_r03_sub1 = m_maker_r03.generate(cemc_retower_sub1, hcalin_sub1, hcalout_sub1, zvtx, m_do_detailed, cone_r03.eta, cone_r03.phi);
   m_data.r03.pt_sub1 = cone_r03_sub1.pt;
   m_data.r03.energy_sub1 = cone_r03_sub1.energy;
+  m_data.r03.t_sub1 = cone_r03_sub1.t;
+  m_data.r03.t_calo_sub1 = cone_r03_sub1.t_calo;
+  m_data.r03.calo_energy_sub1 = cone_r03_sub1.calo_energy;
   if (m_do_detailed)
   {
     m_data.r03.emcal_sub1_tower_energy = std::move(cone_r03_sub1.emcal_tower_energy);

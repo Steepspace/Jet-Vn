@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <random>
 #include <vector>
@@ -21,6 +22,14 @@ struct RandomCone {
   double pt = 0.0;
   double energy = 0.0;
   double radius = 0.0;
+
+  // Timing, as for the jets (FastJetAlgoSub, JetValidationv3): energy-weighted tower time [ns] over the towers in the
+  // cone with energy above the timing threshold (NaN if none); per calorimeter (EMCal, IHCal, OHCal) the same and the
+  // summed tower energy of the cone (all towers in the cone, as the jet's calo fractions)
+  double t = std::numeric_limits<double>::quiet_NaN();
+  std::array<double, 3> t_calo{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+                               std::numeric_limits<double>::quiet_NaN()};
+  std::array<double, 3> calo_energy{};
 
   // Tower level details per calorimeter
   std::vector<int> emcal_tower_index;
@@ -56,6 +65,7 @@ public:
 
   void setSeed(uint32_t seed);
   void setRadius(double radius);
+  void setTimingEThreshold(double e) { m_timing_e_threshold = e; }
   bool isInitialized() const { return m_initialized; }
 
 private:
@@ -72,6 +82,8 @@ private:
 
   bool m_initialized = false;
   double m_radius;
+  double m_timing_e_threshold = 0.1;  // GeV, as TowerJetInput / JetValidationv3
+  static constexpr double NS_PER_SAMPLE = 17.6;
   double m_radius_sq;
   std::mt19937 m_generator;
 
@@ -98,6 +110,9 @@ private:
       double z_vrtx,
       double &total_pt,
       double &total_energy,
+      double &calo_energy,
+      double &t_sum,
+      double &t_e_sum,
       std::vector<int> *tower_indices = nullptr,
       std::vector<double> *tower_energies = nullptr,
       std::vector<double> *tower_pts = nullptr) const;

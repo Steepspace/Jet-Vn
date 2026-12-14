@@ -4,6 +4,8 @@
 
 #include "RandomConeMaker.h"
 
+#include <array>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,13 @@ class RandomConeValidation : public SubsysReco
   void set_seed_offset(uint32_t offset = 0) { m_seed_offset = offset; }
   uint32_t get_seed_offset() const { return m_seed_offset; }
 
+  // energy threshold of the towers entering the cone time [GeV] (default 0.1, as the jets)
+  void set_timing_e_threshold(double e)
+  {
+    m_maker_r02.setTimingEThreshold(e);
+    m_maker_r03.setTimingEThreshold(e);
+  }
+
  private:
   struct ConeData
   {
@@ -35,6 +44,12 @@ class RandomConeValidation : public SubsysReco
     double energy{0};       // NOLINT(misc-non-private-member-variables-in-classes)
     double pt_sub1{0};      // NOLINT(misc-non-private-member-variables-in-classes)
     double energy_sub1{0};  // NOLINT(misc-non-private-member-variables-in-classes)
+
+    // Timing of the subtracted cone (as the iter jets: energy-weighted time [ns] of the SUB1 towers above the timing
+    // threshold, NaN if none), per calorimeter (EMCal, IHCal, OHCal), and the SUB1 energy per calorimeter (calo fractions)
+    double t_sub1{std::numeric_limits<double>::quiet_NaN()};       // NOLINT(misc-non-private-member-variables-in-classes)
+    std::array<double, 3> t_calo_sub1{};                            // NOLINT(misc-non-private-member-variables-in-classes)
+    std::array<double, 3> calo_energy_sub1{};                       // NOLINT(misc-non-private-member-variables-in-classes)
 
     // Detailed tower info - Unsubtracted
     std::vector<int> emcal_tower_index;     // NOLINT(misc-non-private-member-variables-in-classes)
@@ -67,6 +82,9 @@ class RandomConeValidation : public SubsysReco
       energy = 0;
       pt_sub1 = 0;
       energy_sub1 = 0;
+      t_sub1 = std::numeric_limits<double>::quiet_NaN();
+      t_calo_sub1.fill(std::numeric_limits<double>::quiet_NaN());
+      calo_energy_sub1.fill(0);
 
       emcal_tower_index.clear();
       emcal_tower_energy.clear();
