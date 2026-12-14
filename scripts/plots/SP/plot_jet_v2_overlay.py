@@ -54,6 +54,7 @@ Outputs, under --output-dir:
   composition/O5_composition_<r>.png    bias and flow - no flow per truth selection and for the mix, vs the data
   centrality/O6_v2_vs_cent_<r>.png      v2 vs 10% class per pT window: all reco jets (iter x data Q), the truth jets (data
                                         and data+MC Q) and the data in-time v2 (all runs), in one row
+  centrality/O6b_v2_vs_cent_match_<r>.png   as O6 with the reco jets also split into matched and unmatched (no truth jets)
   csv/v2_overlay.csv             every v2 (kind, jet, Q, radius, match, pairing, class, window)
   csv/v2_composition.csv         bias, no-flow v2 and gap per truth selection, the mix (f and its bias), the data
   csv/v2_vs_cent.csv             the O6 values
@@ -549,9 +550,10 @@ def plot_o4(c):
     return chi
 
 
-def plot_o6(c, r):
+def plot_o6(c, r, split=False):
     """v2 vs centrality (10% classes), one panel per pT window: all reco jets (iter x data Q), the truth jets (data Q
-    and data+MC Q) and the data in-time v2 (all runs)."""
+    and data+MC Q) and the data in-time v2 (all runs). split: O6b, the reco jets as all, matched and unmatched (no
+    truth jets)."""
     x = np.array([(a + b) / 2 for a, b in CENT10])
     xe = np.array([(b - a) / 2 for a, b in CENT10])
     fig, axs = row_fig()
@@ -566,7 +568,15 @@ def plot_o6(c, r):
         if j == 0:
             handles.append(h)
             labels.append("Overlay: all reco jets, data sEPD Q")
-        for i, (q, st) in enumerate(truth_sty.items()):
+        for i, ms in enumerate(("matched", "unmatched") if split else ()):
+            st = dict(MATCH_STYLE[ms])
+            st.pop("label")
+            v, e = jk(np.stack([c.sp.v2("reco", ("iter", "qdata", r), cl, w, matches=(ms,)) for cl in CENT10], axis=-1))
+            h = draw(ax, x, v, e, off=-0.3 + 0.6 * i, clip=O6_YLIM, **st)
+            if j == 0:
+                handles.append(h)
+                labels.append(f"Overlay: {ms} reco jets")
+        for i, (q, st) in enumerate(() if split else truth_sty.items()):
             st = dict(st)
             lab = st.pop("label")
             v, e = jk(np.stack([c.sp.v2("truth", (q, r), cl, w) for cl in CENT10], axis=-1))
@@ -592,14 +602,17 @@ def plot_o6(c, r):
                      handletextpad=0.3, borderaxespad=0)
     fig.canvas.draw()
     top = leg.get_window_extent().transformed(fig.transFigure.inverted()).y0 - 0.03
-    lines = [f"Jet v2 vs centrality, R = {RADII[r]['r']:g}", *OVERLAY_LINES, "",
-             r"Reco jets: $p_{T}^{\mathrm{calib}}$ window, data", "sEPD plane, matched + unmatched",
-             r"Truth jets: truth $p_{T}$ window", "(data Q: must be 0)",
+    if split:
+        jet_lines = [r"Matched: a truth jet ($p_{T} > 5$ GeV)", r"within $\Delta R < 0.75 R$"]
+    else:
+        jet_lines = [r"Reco jets: $p_{T}^{\mathrm{calib}}$ window, data", "sEPD plane, matched + unmatched",
+                     r"Truth jets: truth $p_{T}$ window", "(data Q: must be 0)"]
+    lines = [f"Jet v2 vs centrality, R = {RADII[r]['r']:g}", *OVERLAY_LINES, "", *jet_lines,
              rf"$|\eta| < {RADII[r]['eta_max']:g}$, $E > 0$", *EVENT_LINES, "",
              f"Jackknife errors ({c.sp.G} groups)"]
     info_lines(fig, lines, 0.76, top, 19)
     add_header(axs[0, -1], RUN, RADII[r]["r"], None)
-    save_fig(fig, c.out / f"centrality/O6_v2_vs_cent_{r}.png", c.save_pdf)
+    save_fig(fig, c.out / f"centrality/{'O6b_v2_vs_cent_match' if split else 'O6_v2_vs_cent'}_{r}.png", c.save_pdf)
     plt.close(fig)
 
 
@@ -612,9 +625,11 @@ def write_cent_csv(c):
         for w in CENT_WINDOWS:
             for cl in CENT10:
                 base = {"radius": r, "pt_lo": w[0], "pt_hi": w[1], "cent_lo": cl[0], "cent_hi": cl[1]}
-                for kind, key, lab in (("reco", ("iter", "qdata", r), "reco_all"), ("truth", ("qdata", r), "truth_qdata"),
-                                       ("truth", ("qemb", r), "truth_qemb")):
-                    v, e = jk(c.sp.v2(kind, key, cl, w))
+                for kind, key, lab, m in (("reco", ("iter", "qdata", r), "reco_all", MATCHES),
+                                          ("reco", ("iter", "qdata", r), "reco_matched", ("matched",)),
+                                          ("reco", ("iter", "qdata", r), "reco_unmatched", ("unmatched",)),
+                                          ("truth", ("qdata", r), "truth_qdata", None), ("truth", ("qemb", r), "truth_qemb", None)):
+                    v, e = jk(c.sp.v2(kind, key, cl, w, matches=m) if m else c.sp.v2(kind, key, cl, w))
                     rows.append({**base, "jets": lab, "v2": v, "v2_err": e})
                 d = c.data10.get(("iter", r, cl[0], w[0]), (np.nan, np.nan))
                 rows.append({**base, "jets": "data_in_time", "v2": d[0], "v2_err": d[1]})
@@ -956,6 +971,7 @@ def main():
     if args.cent_only:
         for r in RADII:
             plot_o6(c, r)
+            plot_o6(c, r, split=True)
         write_cent_csv(c)
         return
     if args.composition_only:
@@ -979,6 +995,7 @@ def main():
         plot_w1(c, r)
         plot_o5(c, r)
         plot_o6(c, r)
+        plot_o6(c, r, split=True)
     write_csv(c)
     write_comp_csv(c)
     write_cent_csv(c)
