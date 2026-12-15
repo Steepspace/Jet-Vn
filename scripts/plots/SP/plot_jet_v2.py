@@ -39,7 +39,7 @@ in-time jets have none):
   flow_failure/F1_failure_jets_<r>.png        fraction of the iternf jets in flow-failure events per class and pT window
   flow_failure/F1_seeds_calov2.png            seeds_iter and calo_v2_iter, failed vs OK events
   flow_failure/F2_iternf_ffail_<r>_pt<lo>_<hi>.png iternf v2 with and without the flow-failure events
-  v2/V1_<r>_pt<lo>_<hi>.png                   v2{SP} vs centrality
+  v2/V1_<r>_pt<lo>_<hi>.png                   v2{SP} vs centrality (the -b window and 35-40 GeV)
   v2/V1_eta_<r>_pt<lo>_<hi>.png               v2 of the eta > 0 and eta < 0 jets, their average and sqrt(v2^{eta>0} v2^{eta<0})
   v2/V2_<r>_ptwindows.png                     V1 for every pT window
   v2/V3_<r>_ptbins.png                        v2 vs pT_calib (the windows) per 20% class
@@ -666,8 +666,8 @@ class Ctx:
         self.windows, self.sel = windows, NOMINAL
         self.dist = None                                        # the walk-through distributions (load_walk_dists)
 
-    def header(self, ax, r=None):
-        add_header(ax, self.runs, RADII[r]["r"] if r else None, self.lumi)
+    def header(self, ax, r=None, fontsize=13):
+        add_header(ax, self.runs, RADII[r]["r"] if r else None, self.lumi, fontsize=fontsize)
 
     def save(self, fig, rel):
         fig.subplots_adjust(left=0.13, right=0.96, bottom=0.09, top=0.95)
@@ -1015,18 +1015,27 @@ def draw_jets(ax, sp, r, mask, classes, xerr=True, sel=NOMINAL, **kw):
     return row
 
 
+V1_EXTRA_WINDOWS = ((35, 40),)                             # V1 is made for the -b window and these
+
+
 def plot_v1(c, r):
     sp = c.sp
     hep.style.use("ATLAS")
     m = c.wmask
-    fig, ax = plt.subplots(figsize=(11, 8))
-    draw_jets(ax, sp, r, m, CENT10, sel=c.sel)
+    fig, ax = plt.subplots(figsize=(11, 10))
+    v, e = jk(draw_jets(ax, sp, r, m, CENT10, sel=c.sel))
     ax.set_ylabel(r"Jet $v_{2}\{\mathrm{SP}\}$")
     finish_cent(ax, None)
-    headroom(ax, 1.9, bottom=0)
-    info(ax, [f"Jet v2 SP, R = {RADII[r]['r']:g}", JET_LABEL[MAIN], *EVENT_LINES, jet_line(r, *c.win), c.tline(r), SP_LINE,
-              c.jk_line], fs=14)
-    c.header(ax, r)
+    t = info(ax, [f"Jet v2 SP, R = {RADII[r]['r']:g}", JET_LABEL[MAIN], *EVENT_LINES, jet_line(r, *c.win), c.tline(r),
+                  SP_LINE, c.jk_line], fs=19)
+    c.header(ax, r, fontsize=19)
+    fig.subplots_adjust(left=0.13, right=0.96, bottom=0.09, top=0.95)
+    fig.canvas.draw()
+    x, w = cent_x(CENT10)
+    ok = np.isfinite(v)
+    lo, hi = np.minimum(v[ok] - e[ok], 0), v[ok] + e[ok]                    # 0 always inside, full error bars
+    fit_y(ax, np.r_[x[ok] - w[ok], x[ok] + w[ok]], np.r_[lo, lo], np.r_[hi, hi], top=[t])
+    ax.axhline(0, color="gray", linestyle=":")
     c.save(fig, f"v2/V1_{r}_{c.wtag}.png")
 
 
@@ -3033,6 +3042,11 @@ def main():
     d2_csv = []
     for r in RADII:
         plot_v1(c, r)
+        for w in V1_EXTRA_WINDOWS:                                 # V1 also for these pT windows
+            if w != c.win:
+                c.win, win0 = w, c.win
+                plot_v1(c, r)
+                c.win = win0
         plot_v1_eta(c, r)
         plot_v2_windows(c, (r,))
         plot_v3(c, (r,))
