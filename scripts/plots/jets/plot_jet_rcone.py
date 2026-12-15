@@ -57,6 +57,13 @@ Outputs, under --output-dir:
                                     calibrated pT, 20% class)
   csv/cone_stats.csv                cone statistics per radius and 10% / 20% class
 
+Time (Jet-RCone from the 12-14-26-68144 production on; --time-only writes only these): t - t0 of the MBD vs raw pT
+per 20% class, t the energy-weighted time of the towers above 0.1 GeV (the same for jets and cones), no OHCal-fraction
+correction, no timing cut; the mean t - t0 per pT bin on top (1 GeV bins, wider at high pT as RATIO_BINS["raw"]):
+  time/T1_jet_time_pt_<r>.png       jets (all jets passing the cuts)
+  time/T2_cone_time_pt_<r>.png      subtracted random cones
+  time/T3_time_profile_<r>.png      the means of T1 and T2 overlaid
+
 Cones vs the event plane (tasks/jet-v2-bias.md, Step 1): Delta phi = |phi_cone - Psi_2| folded into [0, pi/2], Psi_2 of
 the sEPD North+South (the plane of the flow subtraction), South and North. The modulation a of the mean cone pT,
 <pT> = c + 2 a cos 2 Delta phi (least squares over the Delta phi bins, per 1% bin), is diluted by the event-plane
@@ -103,8 +110,8 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 4                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2;
-                                                           # 4: calibrated cones and jets
+CACHE_VERSION = 5                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2;
+                                                           # 4: calibrated cones and jets; 5: cone and jet time
 JET_CALIB_MIN = 10.0                                       # the trees keep jets with calibrated pT >= this [GeV]
 # Start of the calibrated plots and CSV rows per radius [GeV]. R = 0.2: 12 GeV, not 10: its jets dip at 11-12 GeV
 # calibrated and pile up at 12-13 GeV (the cones do not), likely the 7 GeV seed-jet threshold of the iterative
@@ -176,6 +183,10 @@ def read_layout(path, ep_qa=None):
                "dphi_edges": f["p2ConeSubPtDphi_r02_NS"].axis(1).edges(),
                "dphi_pt_edges": f["h2ConeSubPtDphi_r02_cent0_10"].axis(1).edges(),
                "hevent_labels": list(f["hEvent"].axis().labels())}
+        lay["time_edges"] = None
+        if "h2ConeTimePt_r02_cent0_20" in f:                                         # Jet-RCone from 12-14-26-68144
+            t = f["h2ConeTimePt_r02_cent0_20"]
+            lay["time_edges"] = (t.axis(0).edges(), t.axis(1).edges())             # (pT, t - t0)
     lay["res_edges"] = None
     if ep_qa is not None:
         with uproot.open(ep_qa) as g:
@@ -218,6 +229,11 @@ def load_run(task):
                     d[f"punsub_{r}_{pl}"] = prof2_sums(f[f"p2ConeUnsubPtDphi_{r}_{pl}"])
                 d[f"h2dphi_{r}"] = np.stack([vals(f, f"h2ConeSubPtDphi_{r}_cent{lo}_{hi}")[1:-1] for lo, hi in CENT10])
             d["psibad"] = f["hPsiNSBadCent"].values().astype(np.float64)
+            if "h2ConeTimePt_r02_cent0_20" in f:                                     # cone and jet time
+                for r in RADII:
+                    for obj, name in (("cone", "Cone"), ("jet", "Jet")):
+                        d[f"time_{obj}_{r}"] = np.stack([vals(f, f"h2{name}TimePt_{r}_cent{lo}_{hi}") for lo, hi in CENT20])
+                        d[f"notime_{obj}_{r}"] = vals(f, f"h{name}NoTimePt_{r}")
         if ep_qa is not None and ep_qa.exists():
             with uproot.open(ep_qa) as g:
                 sw, sw2, n = prof_sums(g["pCos2DeltaPsi2_Cent"])
@@ -747,6 +763,186 @@ def write_mirror_csv(c):
         wr.writeheader()
         wr.writerows(rows)
     print(f"Saved: {out}")
+
+
+# Time vs pT (T1, T2, T3)
+# ---------------------------------------------------------------------------------------------------------------------
+
+TIME_OBJ = {"jet": ("Jet", "T1_jet_time_pt", "Anti-kt jets"), "cone": ("Cone", "T2_cone_time_pt", "Random cones")}
+TIME_STYLE = {"jet": dict(color="#e41a1c", fmt="o"), "cone": dict(color="#377eb8", fmt="s")}   # T3
+TIME_PT_STEP = 1.0                                          # pT bin width of the 2D display [GeV]
+TIME_DT_STEP = 0.5                                          # t - t0 bin width of the 2D display [ns]
+TIME_YLIM = (-10, 10)                                       # [ns] (T1, T2)
+TIME_MEAN_YLIM = (-3, 1)                                    # [ns] (T3)
+TIME_MIN = 20                                               # profile: bins with fewer entries not drawn
+TIME_XLIM = {"jet": (0, None), "cone": (-15, None)}         # [GeV]; upper end from the last drawn profile bin
+TIME_HEADER_FS = 20
+TIME_INFO_FS = 22                                           # text column right of the panels
+
+
+def time_data(c, r, obj):
+    """The t - t0 vs pT hists of one radius in 1 GeV pT bins (class, pT, t - t0; t - t0 in range only), their pT edges,
+    the t - t0 edges and the profile edges (1 GeV, wider at high pT as RATIO_BINS["raw"])."""
+    pt_e, dt_e = c.inputs["layout"]["time_edges"]
+    kx = round(TIME_PT_STEP / (pt_e[1] - pt_e[0]))
+    nx = (len(pt_e) - 1) // kx
+    ex = pt_e[:nx * kx + 1][::kx]
+    h1 = c.fk.t[f"time_{obj}_{r}"][:, 1:-1, 1:-1][:, :nx * kx].reshape(3, nx, kx, -1).sum(2)
+    edges = ratio_edges("raw", TIME_XLIM[obj][0], min(ex[-1], 60))
+    return ex, h1, dt_e, edges
+
+
+def time_profile(e, dt_e, h, edges):
+    """Number, mean and its error of t - t0 per bin of edges (a subset of e), from the in-range t - t0 bins of h."""
+    dt_c = 0.5 * (dt_e[1:] + dt_e[:-1])
+    n = rebin(e, h.sum(1), edges)
+    s1 = rebin(e, h @ dt_c, edges)
+    s2 = rebin(e, h @ dt_c ** 2, edges)
+    mean = div(s1, n)
+    rms = np.sqrt(np.maximum(div(s2, n) - mean ** 2, 0))
+    return n, mean, rms / np.sqrt(np.where(n > 0, n, 1))
+
+
+def draw_time_profile(ax, e, dt_e, h, edges, **kw):
+    """The mean t - t0 per bin of edges with >= TIME_MIN entries (horizontal bars for bins wider than 1 GeV); returns
+    (bin centres, means, errors, entries) of the drawn bins."""
+    n, mean, err = time_profile(e, dt_e, h, edges)
+    ok = n >= TIME_MIN
+    x, hw = 0.5 * (edges[1:] + edges[:-1]), 0.5 * np.diff(edges)
+    ax.errorbar(x[ok], mean[ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0), yerr=err[ok], mec="black", markersize=8,
+                elinewidth=1.8, capsize=0, **kw)
+    return x[ok], mean[ok], err[ok], n[ok], edges[1:][ok]
+
+
+def time_shares(c, r, obj, dt_cut):
+    """Shares [%] of the objects with |t - t0| > dt_cut (flow bins included) and without a time."""
+    h = c.fk.t[f"time_{obj}_{r}"]
+    _, dt_e = c.inputs["layout"]["time_edges"]
+    dt_c = np.r_[-np.inf, 0.5 * (dt_e[1:] + dt_e[:-1]), np.inf]
+    n_tot, n_no = h.sum(), c.fk.t[f"notime_{obj}_{r}"].sum()
+    return 100 * h[:, :, np.abs(dt_c) > dt_cut].sum() / n_tot, 100 * n_no / (n_tot + n_no), n_tot, n_no
+
+
+def time_common_lines(dt_e, markers="Markers"):
+    return ["Time: energy-weighted over the", "towers above 0.1 GeV", "No OHCal-fraction correction",
+            f"{markers}: mean per pT bin,", rf"bins with $\geq$ {TIME_MIN} entries",
+            rf"Mean from $|t - t_{{0}}| < {dt_e[-1]:g}$ ns"]
+
+
+def class_label(ax, lo, hi):
+    ax.text(0.04, 0.96, f"{lo}-{hi}%", transform=ax.transAxes, ha="left", va="top", fontsize=28, fontweight="bold",
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.8))
+
+
+def plot_time(c, r, obj):
+    """T1 (jets) / T2 (cones): t - t0 vs raw pT per 20% class, log colour scale shared by the three panels, with the
+    mean t - t0 per pT bin (error of the mean; bins with < TIME_MIN entries not drawn). Jets: raw pT below the
+    completeness edge shaded. Text in a column right of the panels."""
+    fk = c.fk
+    name, stem, title = TIME_OBJ[obj]
+    ex, h1, dt_e, edges = time_data(c, r, obj)
+    ky = round(TIME_DT_STEP / (dt_e[1] - dt_e[0]))
+    ny = (len(dt_e) - 1) // ky
+    ey = dt_e[:ny * ky + 1][::ky]
+    disp = h1[:, :, :ny * ky].reshape(3, len(ex) - 1, ny, ky).sum(3)
+    vmax = disp.max()
+    x_lo = TIME_XLIM[obj][0]
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(28, 9), sharey=True, gridspec_kw={"wspace": 0.13})
+    x_hi = x_lo + 5
+    lines_out = []
+    for i, (ax, (lo, hi)) in enumerate(zip(axes, CENT20)):
+        mesh = ax.pcolormesh(ex, ey, np.where(disp[i] > 0, disp[i], np.nan).T, cmap="viridis",
+                             norm=matplotlib.colors.LogNorm(vmin=1, vmax=vmax), rasterized=True)
+        x, m, e, n, up = draw_time_profile(ax, ex, dt_e, h1[i], edges, fmt="o", color="#e41a1c")
+        ax.axhline(0, color="black", linewidth=1, linestyle="--")
+        if len(up):
+            x_hi = max(x_hi, 5 * np.ceil(up.max() / 5))
+        if obj == "jet" and np.isfinite(fk.complete[r]):
+            ax.axvspan(-100, fk.complete[r], color="0.6", alpha=0.35, hatch="//", linewidth=0)
+        class_label(ax, lo, hi)
+        ax.set_xlabel(f"{name} {RAW_PT}", fontsize=22)
+        ax.tick_params(labelsize=20)
+        lines_out.append((lo, hi, x, m, e, n))
+    for ax in axes:
+        ax.set_xlim(x_lo, x_hi)
+        ax.set_ylim(*TIME_YLIM)
+        ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(5 if x_hi - x_lo <= 40 else 10))
+    axes[0].set_ylabel(rf"$t_{{\mathrm{{{obj}}}}} - t_{{0}}^{{\mathrm{{MBD}}}}$ [ns]", fontsize=24)
+    fig.subplots_adjust(left=0.05, right=0.66, bottom=0.12, top=0.91)
+    cax = fig.add_axes([0.665, 0.12, 0.01, 0.79])
+    cb = fig.colorbar(mesh, cax=cax)
+    cb.set_label(rf"{'Jets' if obj == 'jet' else 'Cones'} per ({TIME_PT_STEP:g} GeV $\times$ {TIME_DT_STEP:g} ns)", fontsize=20)
+    cb.ax.tick_params(labelsize=18)
+    out_plot, no_time, n_tot, n_no = time_shares(c, r, obj, TIME_YLIM[1])
+    lines = [f"{title}, R = {RADII[r]['r']:g}", "Iterative UE subtraction", "with flow modulation",
+             rf"$|\eta_{{\mathrm{{{obj}}}}}| < {RADII[r]['eta_max']:g}$",
+             EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$"]
+    if obj == "jet":
+        lines += ["All jets (no timing cut)", "Shaded: raw jet spectrum incomplete", rf"(calibrated $p_{{T}} \geq$ {JET_CALIB_MIN:g} GeV in the trees)"]
+    lines += ["", *time_common_lines(dt_e, "Red markers"),
+              rf"Outside the plot, $|t - t_{{0}}| > {TIME_YLIM[1]:g}$ ns: {out_plot:.2g}%",
+              f"No time (no tower above 0.1 GeV): {no_time:.2g}%"]
+    info(fig, lines, x=0.725, y=0.92, fs=TIME_INFO_FS)
+    add_header(axes[0], c.runs, RADII[r]["r"], c.lumi, x=0.0, fontsize=TIME_HEADER_FS)
+    axes[0].texts[-1].set_ha("left")
+    c.save(fig, f"time/{stem}_{r}.png", adjust=False)
+    print(f"{title}, {r}: mean t - t0 [ns] per pT bin ({n_no:,.0f} without a time of {n_tot + n_no:,.0f}; "
+          f"|t - t0| > {TIME_YLIM[1]:g} ns: {out_plot:.2g}%)")
+    for lo, hi, x, m, e, n in lines_out:
+        sel = [k for k, xv in enumerate(x) if xv in (2.5, 5.5, 7.5, 10.5, 14.5, 19.0, 27.5, 37.5)]
+        print(f"  {lo}-{hi}%: " + ", ".join(f"{x[k]:g} GeV {m[k]:+.2f}+-{e[k]:.2f} (n={n[k]:.0f})" for k in sel))
+
+
+def plot_time_overlay(c, r):
+    """T3: the mean t - t0 per pT bin of the jets and the cones (T1, T2 markers) overlaid, per 20% class."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(28, 9), sharey=True, gridspec_kw={"wspace": 0.13})
+    x_hi, y_lo, y_hi = 10, np.inf, -np.inf
+    for ax, ic in zip(axes, range(len(CENT20))):
+        for obj in ("cone", "jet"):
+            ex, h1, dt_e, edges = time_data(c, r, obj)
+            _, m, e, _, up = draw_time_profile(ax, ex, dt_e, h1[ic], edges, label=f"{TIME_OBJ[obj][2]}", **TIME_STYLE[obj])
+            if len(up):
+                x_hi = max(x_hi, 5 * np.ceil(up.max() / 5))
+                y_lo, y_hi = min(y_lo, (m - e).min()), max(y_hi, (m + e).max())
+        ax.axhline(0, color="black", linewidth=1, linestyle="--")
+        if np.isfinite(fk.complete[r]):
+            ax.axvspan(-100, fk.complete[r], color="0.6", alpha=0.25, hatch="//", linewidth=0)
+        class_label(ax, *CENT20[ic])
+        ax.set_xlabel(RAW_PT, fontsize=22)
+        ax.tick_params(labelsize=20)
+    for ax in axes:
+        ax.set_xlim(TIME_XLIM["cone"][0], x_hi)
+        ax.set_ylim(*TIME_MEAN_YLIM)
+        ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(5))
+    axes[0].set_ylabel(r"Mean $t - t_{0}^{\mathrm{MBD}}$ [ns]", fontsize=24)
+    axes[0].legend(loc="lower left", fontsize=20, frameon=True, framealpha=0.85, edgecolor="none")
+    fig.subplots_adjust(left=0.05, right=0.69, bottom=0.12, top=0.91)
+    _, dt_e = c.inputs["layout"]["time_edges"]
+    lines = [f"Jets and random cones, R = {RADII[r]['r']:g}", "Iterative UE subtraction", "with flow modulation",
+             rf"Jets and cones in $|\eta| < {RADII[r]['eta_max']:g}$", EVENT_LINES[0],
+             r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
+             "All jets (no timing cut)", "Shaded: raw jet spectrum incomplete",
+             rf"(calibrated $p_{{T}} \geq$ {JET_CALIB_MIN:g} GeV in the trees)", "", *time_common_lines(dt_e)]
+    info(fig, lines, x=0.71, y=0.92, fs=TIME_INFO_FS)
+    add_header(axes[0], c.runs, RADII[r]["r"], c.lumi, x=0.0, fontsize=TIME_HEADER_FS)
+    axes[0].texts[-1].set_ha("left")
+    c.save(fig, f"time/T3_time_profile_{r}.png", adjust=False)
+    if y_lo < TIME_MEAN_YLIM[0] or y_hi > TIME_MEAN_YLIM[1]:
+        print(f"T3 {r}: mean +- error spans {y_lo:.2f} to {y_hi:.2f} ns, outside the y range {TIME_MEAN_YLIM}")
+
+
+def plot_times(c):
+    if c.inputs["layout"].get("time_edges") is None or "time_cone_r02" not in c.fk.t:
+        print("No cone and jet time hists in the inputs (Jet-RCone before 12-14-26-68144): no T1-T3")
+        return False
+    for r in RADII:
+        for obj in TIME_OBJ:
+            plot_time(c, r, obj)
+        plot_time_overlay(c, r)
+    return True
 
 
 # Spectra and fakes
@@ -1724,6 +1920,7 @@ def main():
     parser.add_argument("--v2-csv", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_v2/csv/v2.csv"),
                         help="Jet v2 CSV of plot_jet_v2.py, compared with the predicted bias (default: %(default)s)")
     parser.add_argument("--ep-only", action="store_true", help="Only the cones vs the event plane (E1-E6 and their CSVs)")
+    parser.add_argument("--time-only", action="store_true", help="Only the time vs pT plots of the jets and cones (T1-T3)")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_rcone"),
                         help="Output directory (default: %(default)s)")
     parser.add_argument("--runs", nargs="*", type=int, help="Specific run number(s) (default: all runs in the list)")
@@ -1763,6 +1960,13 @@ def main():
 
     fk = Fakes(inputs)
     c = Ctx(fk, inputs, None, args.output_dir, args.save_pdf)
+    if args.time_only:
+        lumi = inputs["per_run"]["lumi"]
+        c.lumi = float(np.nansum(lumi)) if np.isfinite(lumi).any() and np.nansum(lumi) > 0 else None
+        if not plot_times(c):
+            sys.exit(1)
+        timer("time plots")
+        return
     c.lumi = summary(c)
     ep = EPMod(inputs, fk)
     v2meas = read_v2(args.v2_csv)
@@ -1796,6 +2000,7 @@ def main():
         plot_s2(c, r)
         for mirror in (False, True):
             plot_ratio_calib(c, r, mirror)
+    plot_times(c)
     timer("plots")
     write_csvs(c)
     write_mirror_csv(c)

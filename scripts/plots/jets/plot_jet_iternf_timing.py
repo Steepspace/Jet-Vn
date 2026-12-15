@@ -349,11 +349,14 @@ def chi2_label(d, err, n_par=0):
 # Labels
 # ---------------------------------------------------------------------------------------------------------------------
 
-def add_header(ax, runs, r_jet, lumi, x=1.0, extra=""):
+def add_header(ax, runs, r_jet, lumi, x=1.0, extra="", fontsize=13):
     text = rf"{len(runs)} runs ({min(runs)}–{max(runs)})" + (rf", $R = {r_jet:g}$" if r_jet is not None else "")
-    if lumi is not None:
-        text += rf", $\mathcal{{L}} = {lumi / 1e3:.2f}\ \mathrm{{nb}}^{{-1}}$"   # lumi is in ub^-1
-    ax.text(x, 1.01, text + extra, transform=ax.transAxes, ha="right", va="bottom", fontsize=13)
+    if lumi is not None:                                                              # lumi is in ub^-1
+        if lumi < 1e3:                                                                # below 1 nb^-1: in ub^-1
+            text += rf", $\mathcal{{L}} = {lumi:.2f}\ \mu\mathrm{{b}}^{{-1}}$"
+        else:
+            text += rf", $\mathcal{{L}} = {lumi / 1e3:.2f}\ \mathrm{{nb}}^{{-1}}$"
+    ax.text(x, 1.01, text + extra, transform=ax.transAxes, ha="right", va="bottom", fontsize=fontsize)
 
 
 def pt_info(eta_max):
