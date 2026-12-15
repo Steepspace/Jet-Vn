@@ -44,6 +44,13 @@
 // 0.1 GeV) fill hConeNoTimePt instead. The jets passing the cuts get the same (h2JetTimePt: t_iter - t0 vs raw pT, all
 // jets, no f(x); hJetNoTimePt), for comparing the distributions.
 //
+// Corrected cone time (cone time and both timing files): the cones get the jets' timing cut. t_corr = t - t0 -
+// f(clamp(x)) with x = OHCal energy / energy of the subtracted cone (rcone_r0X_sub1_ohcal_energy / _sub1_energy, as the
+// jet ohcal_frac of FastJetAlgoSub: the OHCal constituents' energy over the jet energy, subtracted towers). Selected
+// events: corrected time vs raw pT per 20 % class for the cones and the jets (h2ConeTimeCorrPt, h2JetTimeCorrPt; no
+// time or no finite x: not filled), and the in-time cones per event class (h2ConeSubPtCent_tw, as h2JetRawPtCent_tw;
+// cones without a time or a finite x are not in time), so 1 - in time / all is the fraction cut for both.
+//
 // Cones vs the event plane (tasks/jet-v2-bias.md, Step 1; selected events only): Delta phi = |phi_cone - Psi_2| folded
 // into [0, pi/2], with Psi_2 = atan2(qy, qx) / 2 of the flattened n = 2 Q of the sEPD North+South (qx_NS: the plane of
 // the iter flow subtraction), and of each arm (qx_S, qx_N) as a cross-check. <cone pT> vs (centrality, Delta phi) for
@@ -249,6 +256,8 @@ class JetRCone
     double pt{0};       // NOLINT(misc-non-private-member-variables-in-classes) unsubtracted towers
     double pt_sub{0};   // NOLINT(misc-non-private-member-variables-in-classes) iter flow-subtracted towers
     double t_sub{0};    // NOLINT(misc-non-private-member-variables-in-classes) time of the subtracted cone [ns], NaN if none
+    double e_sub{0};        // NOLINT(misc-non-private-member-variables-in-classes) energy of the subtracted cone (timing)
+    double ohcal_e_sub{0};  // NOLINT(misc-non-private-member-variables-in-classes) its OHCal part (timing)
   };
 
   struct EventData
@@ -283,6 +292,7 @@ class JetRCone
   {
     // [event class]: cones inside the acceptance and jets passing the cuts, vs centrality
     std::array<TH2 *, N_EV_CLASSES> h2ConeSubPtCent{};    // subtracted cone pT (the fake jet candidate)
+    std::array<TH2 *, N_EV_CLASSES> h2ConeSubPtCent_tw{};  // in-time cones (cone time and timing files)
     std::array<TH2 *, N_EV_CLASSES> h2ConeUnsubPtCent{};  // unsubtracted cone pT
     std::array<TH2 *, N_EV_CLASSES> h2JetRawPtCent{};     // jet raw pT
     std::array<TH2 *, N_EV_CLASSES> h2JetRawPtCent_tw{};  // in-time jets (timing only)
@@ -318,6 +328,9 @@ class JetRCone
     // The same for the jets passing the cuts (raw pT, all jets)
     std::array<TH2 *, m_n_qa_cent> h2JetTimePt{};
     TH1 *hJetNoTimePt{nullptr};
+    // With the cone time and the timing files, selected events: corrected time t - t0 - f(x) vs raw pT per 20 % class
+    std::array<TH2 *, m_n_qa_cent> h2ConeTimeCorrPt{};
+    std::array<TH2 *, m_n_qa_cent> h2JetTimeCorrPt{};
   };
 
   enum EventBin : std::uint8_t
@@ -348,6 +361,7 @@ class JetRCone
   std::map<std::string, std::unique_ptr<TF1>> m_jes_funcs;  // owns the JES functions, by name
   bool m_has_jes{false};
   bool m_has_cone_time{false};  // trees with rcone_r0X_sub1_t
+  bool m_has_cone_tcorr{false};  // cone time and the timing files: corrected cone time and the cone timing cut
 
   // --- State ---
   EventData m_event_data;
@@ -575,6 +589,7 @@ void JetRCone::setup_chain()
   m_has_cone_time = std::ranges::all_of(m_radius_tag, [this](const char *r)
                                        { return m_chain->GetBranch(std::format("rcone_{}_sub1_t", r).c_str()) != nullptr; });
   std::cout << std::format("Cone time: {}\n", m_has_cone_time ? "yes" : "no (trees before 12-14-26)");
+  m_has_cone_tcorr = m_has_cone_time && m_has_timing;
   if (m_has_timing || m_has_cone_time)
   {
     enable("t0", &ed.t0);
@@ -619,6 +634,11 @@ void JetRCone::setup_chain()
     if (m_has_cone_time)
     {
       enable(std::format("rcone_{}_sub1_t", r), &cd.t_sub);
+    }
+    if (m_has_cone_tcorr)
+    {
+      enable(std::format("rcone_{}_sub1_energy", r), &cd.e_sub);
+      enable(std::format("rcone_{}_sub1_ohcal_energy", r), &cd.ohcal_e_sub);
     }
   }
 }
@@ -700,6 +720,12 @@ void JetRCone::init_hists()
       h.h2ConeSubPtCent[k] = book<TH2D>(std::format("h2ConeSubPtCent_{}{}", r, sfx),
                                         std::format("Random Cones (Subtracted), {}; {}; Cone {}", lab, cent_axis, pt_axis).c_str(),
                                         m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+      if (m_has_cone_tcorr)
+      {
+        h.h2ConeSubPtCent_tw[k] = book<TH2D>(std::format("h2ConeSubPtCent_{}{}_tw", r, sfx),
+                                             std::format("In-Time Random Cones (Subtracted), {}; {}; Cone {}", lab, cent_axis, pt_axis).c_str(),
+                                             m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+      }
       h.h2ConeUnsubPtCent[k] = book<TH2D>(std::format("h2ConeUnsubPtCent_{}{}", r, sfx),
                                           std::format("Random Cones (Unsubtracted), {}; {}; Cone p_{{T}} (no UE subtraction) [GeV]", lab, cent_axis).c_str(),
                                           m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_unsub, m_pt_unsub_low, m_pt_unsub_high);
@@ -791,6 +817,20 @@ void JetRCone::init_hists()
       h.hJetNoTimePt = book<TH1D>(std::format("hJetNoTimePt_{}", r),
                                   std::format("Jets without a Time (No Tower above 0.1 GeV), {}; Jet {}; Jets", sel, pt_axis).c_str(),
                                   m_bins_pt, m_pt_low, m_pt_high);
+    }
+    if (m_has_cone_tcorr)
+    {
+      for (size_t ic = 0; ic < m_n_qa_cent; ++ic)
+      {
+        const double lo = m_qa_cent_edges[ic];
+        const double hi = m_qa_cent_edges[ic + 1];
+        h.h2ConeTimeCorrPt[ic] = book<TH2D>(std::format("h2ConeTimeCorrPt_{}_cent{:.0f}_{:.0f}", r, lo, hi),
+                                            std::format("Random Cones (Subtracted), {}, {:.0f}-{:.0f}%; Cone {}; t_{{cone}} - t_{{0}}^{{MBD}} - f(x) [ns]", sel, lo, hi, pt_axis).c_str(),
+                                            m_bins_pt, m_pt_low, m_pt_high, m_bins_dt, m_dt_low, m_dt_high);
+        h.h2JetTimeCorrPt[ic] = book<TH2D>(std::format("h2JetTimeCorrPt_{}_cent{:.0f}_{:.0f}", r, lo, hi),
+                                           std::format("Jets (All), {}, {:.0f}-{:.0f}%; Jet {}; t_{{jet}} - t_{{0}}^{{MBD}} - f(x) [ns]", sel, lo, hi, pt_axis).c_str(),
+                                           m_bins_pt, m_pt_low, m_pt_high, m_bins_dt, m_dt_low, m_dt_high);
+      }
     }
 
     const std::string dphi_axis = "|#phi_{cone} - #Psi_{2}| (folded) [rad]";
@@ -915,6 +955,21 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
 
   h.h2ConeSubPtCent[cls]->Fill(cent, cd.pt_sub);
   h.h2ConeUnsubPtCent[cls]->Fill(cent, cd.pt);
+  if (m_has_cone_tcorr)
+  {
+    // the jets' timing cut, x = OHCal fraction of the subtracted cone (NaN for a cone of zero energy: not in time)
+    const double x = cd.e_sub != 0 ? cd.ohcal_e_sub / cd.e_sub : std::numeric_limits<double>::quiet_NaN();
+    const double tc = JetEventSel::time_corr(m_timing[ir], cd.t_sub, x, ed.t0);
+    if (m_timing[ir].in_window(tc))
+    {
+      h.h2ConeSubPtCent_tw[cls]->Fill(cent, cd.pt_sub);
+    }
+    const int iqc = qa_cent_class(cent);
+    if (cls == SEL && iqc >= 0 && std::isfinite(tc))
+    {
+      h.h2ConeTimeCorrPt[static_cast<size_t>(iqc)]->Fill(cd.pt_sub, tc);
+    }
+  }
   if (m_has_jes)
   {
     // calibrated like a jet of this raw pT at the cone eta (float, as a Jet); f has poles at negative pT, so only the
@@ -1002,6 +1057,10 @@ void JetRCone::fill_jets(size_t ir, EvClass cls)
       {
         h.h2JetRawPtCent_tw[cls]->Fill(cent, pt);
         h.h2JetCalibPtCent_tw[cls]->Fill(cent, pt_calib);
+      }
+      if (m_has_cone_tcorr && cls == SEL && iqc >= 0 && std::isfinite(tc))
+      {
+        h.h2JetTimeCorrPt[static_cast<size_t>(iqc)]->Fill(pt, tc);
       }
     }
     if (m_has_cone_time && cls == SEL)
@@ -1156,6 +1215,15 @@ void JetRCone::save_results() const
         n_jet_time += h2->GetEntries();
       }
       std::cout << std::format("Jet time {}: {:.0f} jets with a time, {:.0f} without\n", m_radius_tag[ir], n_jet_time, h.hJetNoTimePt->GetEntries());
+    }
+    if (m_has_cone_tcorr)
+    {
+      const double n_all = h.h2ConeSubPtCent[SEL]->GetEntries();
+      const double n_tw = h.h2ConeSubPtCent_tw[SEL]->GetEntries();
+      const double j_all = h.h2JetRawPtCent[SEL]->GetEntries();
+      const double j_tw = h.h2JetRawPtCent_tw[SEL]->GetEntries();
+      std::cout << std::format("Timing cut {}: cones in time {:.0f} of {:.0f} ({:.2f}% cut), jets in time {:.0f} of {:.0f} ({:.2f}% cut)\n",
+                               m_radius_tag[ir], n_tw, n_all, 100 * (1 - n_tw / n_all), j_tw, j_all, 100 * (1 - j_tw / j_all));
     }
     if (m_has_jes)
     {
