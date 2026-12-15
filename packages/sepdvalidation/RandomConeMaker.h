@@ -19,9 +19,14 @@
 struct RandomCone {
   double eta = 0.0;
   double phi = 0.0;
-  double pt = 0.0;
+  double pt = 0.0;      // signed scalar sum of the tower ET = E / cosh(eta) (negative for a negative tower sum)
   double energy = 0.0;
   double radius = 0.0;
+  // Vector sum of the tower ET (as a jet's pT, FastJetAlgoSub: |sum px, sum py| over the towers, signed tower
+  // energies included); never negative
+  double px = 0.0;
+  double py = 0.0;
+  double pt_vec = 0.0;
 
   // Timing, as for the jets (FastJetAlgoSub, JetValidationv3): energy-weighted tower time [ns] over the towers in the
   // cone with energy above the timing threshold (NaN if none); per calorimeter (EMCal, IHCal, OHCal) the same and the
@@ -109,6 +114,8 @@ private:
       double cone_phi,
       double z_vrtx,
       double &total_pt,
+      double &total_px,
+      double &total_py,
       double &total_energy,
       double &calo_energy,
       double &t_sum,

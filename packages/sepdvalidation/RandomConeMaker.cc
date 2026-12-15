@@ -121,26 +121,30 @@ RandomCone RandomConeMaker::generate(
 
   cone.phi = cone_phi.has_value() ? cone_phi.value() : m_phi_dist(m_generator);
   cone.pt = 0.0;
+  cone.px = 0.0;
+  cone.py = 0.0;
   cone.energy = 0.0;
 
   // Process all three calorimeters
   std::array<double, 3> t_sum{};
   std::array<double, 3> t_e_sum{};
-  process_calorimeter(cemc_retower, m_geom_cemc, m_r_cemc, cone.eta, cone.phi, z_vrtx, cone.pt, cone.energy,
+  process_calorimeter(cemc_retower, m_geom_cemc, m_r_cemc, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
                       cone.calo_energy[0], t_sum[0], t_e_sum[0],
                       save_tower_info ? &cone.emcal_tower_index : nullptr,
                       save_tower_info ? &cone.emcal_tower_energy : nullptr,
                       save_tower_info ? &cone.emcal_tower_pt : nullptr);
-  process_calorimeter(hcalin, m_geom_hcalin, m_r_hcalin, cone.eta, cone.phi, z_vrtx, cone.pt, cone.energy,
+  process_calorimeter(hcalin, m_geom_hcalin, m_r_hcalin, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
                       cone.calo_energy[1], t_sum[1], t_e_sum[1],
                       save_tower_info ? &cone.ihcal_tower_index : nullptr,
                       save_tower_info ? &cone.ihcal_tower_energy : nullptr,
                       save_tower_info ? &cone.ihcal_tower_pt : nullptr);
-  process_calorimeter(hcalout, m_geom_hcalout, m_r_hcalout, cone.eta, cone.phi, z_vrtx, cone.pt, cone.energy,
+  process_calorimeter(hcalout, m_geom_hcalout, m_r_hcalout, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
                       cone.calo_energy[2], t_sum[2], t_e_sum[2],
                       save_tower_info ? &cone.ohcal_tower_index : nullptr,
                       save_tower_info ? &cone.ohcal_tower_energy : nullptr,
                       save_tower_info ? &cone.ohcal_tower_pt : nullptr);
+
+  cone.pt_vec = std::hypot(cone.px, cone.py);
 
   // cone time: energy-weighted over the towers above the timing threshold (NaN if none, as for the jets)
   double t_all = 0.0;
@@ -181,6 +185,8 @@ void RandomConeMaker::process_calorimeter(
     double cone_phi,
     double z_vrtx,
     double &total_pt,
+    double &total_px,
+    double &total_py,
     double &total_energy,
     double &calo_energy,
     double &t_sum,
@@ -250,6 +256,8 @@ void RandomConeMaker::process_calorimeter(
 
       total_energy += energy;
       total_pt += pt;
+      total_px += pt * std::cos(geom.phi);
+      total_py += pt * std::sin(geom.phi);
       calo_energy += energy;
 
       // timing: towers above the threshold with a finite time (17.6 ns per sample)

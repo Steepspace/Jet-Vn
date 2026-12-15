@@ -44,6 +44,7 @@ class RandomConeValidation : public SubsysReco
     double energy{0};       // NOLINT(misc-non-private-member-variables-in-classes)
     double pt_sub1{0};      // NOLINT(misc-non-private-member-variables-in-classes)
     double energy_sub1{0};  // NOLINT(misc-non-private-member-variables-in-classes)
+    double pt_vec_sub1{0};  // NOLINT(misc-non-private-member-variables-in-classes) vector-sum pT (as a jet), >= 0
 
     // Timing of the subtracted cone (as the iter jets: energy-weighted time [ns] of the SUB1 towers above the timing
     // threshold, NaN if none), per calorimeter (EMCal, IHCal, OHCal), and the SUB1 energy per calorimeter (calo fractions)
@@ -82,6 +83,7 @@ class RandomConeValidation : public SubsysReco
       energy = 0;
       pt_sub1 = 0;
       energy_sub1 = 0;
+      pt_vec_sub1 = 0;
       t_sub1 = std::numeric_limits<double>::quiet_NaN();
       t_calo_sub1.fill(std::numeric_limits<double>::quiet_NaN());
       calo_energy_sub1.fill(0);
