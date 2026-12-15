@@ -79,7 +79,7 @@ except ImportError:
 
 # Default directory paths
 DEFAULT_RAW_DIR = "/sphenix/user/anarde/sEPD-Study/files/run3auau-pro001_pcdb001_v001"
-DEFAULT_ZDC_DIR = "/direct/sphenix+tg+tg01/jets/anarde/run3auau/ZDC"
+DEFAULT_ZDC_DIR = "/direct/sphenix+tg+tg01/jets/anarde/run3auau/ZDC/12-11-26"
 DEFAULT_SEPD_DIR = "/direct/sphenix+tg+tg01/jets/anarde/run3auau/sEPD"
 DEFAULT_OUTPUT_DIR = (
     "/direct/sphenix+u/anarde/Documents/sPHENIX/Jet-Vn/files/run3auau/"
