@@ -36,7 +36,12 @@
 // bin is pDetaAcc. Fake jets per event ~ P(cone pT) x 2 Delta_eta / R^2.
 //
 // Jet timing (with both timing files, as Jet-V2, tasks/jet-dijet-timing-iter.md): t_corr = t - t0 - f(clamp(x)); the
-// in-time jets fill copies of the jet hists (_tw). The cones have no time.
+// in-time jets fill copies of the jet hists (_tw). The cones have no timing cut.
+//
+// Cone time (trees from 12-14-26 on, rcone_r0X_sub1_t; older trees: no cone time hists): the energy-weighted time of the
+// subtracted cone towers above 0.1 GeV, as the jet time (RandomConeMaker). Selected events, cones in the acceptance: cone
+// time - MBD t0 vs subtracted cone pT per 20 % class (no f(x) correction); cones without a time (no tower above
+// 0.1 GeV) fill hConeNoTimePt instead.
 //
 // Cones vs the event plane (tasks/jet-v2-bias.md, Step 1; selected events only): Delta phi = |phi_cone - Psi_2| folded
 // into [0, pi/2], with Psi_2 = atan2(qy, qx) / 2 of the flattened n = 2 Q of the sEPD North+South (qx_NS: the plane of
@@ -154,6 +159,10 @@ class JetRCone
   static constexpr int m_bins_pt_cal = 800;
   static constexpr double m_pt_cal_high = 200;
   static constexpr double m_pt_not_calib = -1;
+  // Cone time - MBD t0: 0.25 ns bins, -20 - 20 ns
+  static constexpr int m_bins_dt = 160;
+  static constexpr double m_dt_low = -20;
+  static constexpr double m_dt_high = 20;
 
   // Legacy JES of JetCalib: 5 z bins (|z| < 30, -60 - -30, 30 - 60, |z| > 60 cm, no vertex) x 4 eta bins (z bins 0-2
   // only, R <= 0.4); calibrated pT recomputed for the tree jets must agree with pt_calib to this relative tolerance
@@ -238,6 +247,7 @@ class JetRCone
     double phi{0};      // NOLINT(misc-non-private-member-variables-in-classes)
     double pt{0};       // NOLINT(misc-non-private-member-variables-in-classes) unsubtracted towers
     double pt_sub{0};   // NOLINT(misc-non-private-member-variables-in-classes) iter flow-subtracted towers
+    double t_sub{0};    // NOLINT(misc-non-private-member-variables-in-classes) time of the subtracted cone [ns], NaN if none
   };
 
   struct EventData
@@ -254,7 +264,7 @@ class JetRCone
     int ep_status{-1};
     bool is_flow_failure{false};
     float calo_v2{0};
-    float t0{0};  // MBD t0 (timing only)
+    float t0{0};  // MBD t0 (jet timing or cone time only)
     std::array<std::vector<float> *, N_ARMS> qx{};
     std::array<std::vector<float> *, N_ARMS> qy{};
     std::array<std::vector<float> *, N_ARMS> qx_rec{};
@@ -300,6 +310,10 @@ class JetRCone
     // the JES closure on the jets (checked, disagreeing)
     TH2 *h2ConeCalibRawPt{nullptr};
     TH1 *hJesClosure{nullptr};
+    // With the cone time, selected events, cones in the acceptance: cone time - t0 vs subtracted cone pT per 20 % class;
+    // subtracted pT of the cones without a time (0-60 %)
+    std::array<TH2 *, m_n_qa_cent> h2ConeTimePt{};
+    TH1 *hConeNoTimePt{nullptr};
   };
 
   enum EventBin : std::uint8_t
@@ -329,6 +343,7 @@ class JetRCone
   std::array<JesFuncs, m_n_radii> m_jes{};                // per radius, null without the JES file
   std::map<std::string, std::unique_ptr<TF1>> m_jes_funcs;  // owns the JES functions, by name
   bool m_has_jes{false};
+  bool m_has_cone_time{false};  // trees with rcone_r0X_sub1_t
 
   // --- State ---
   EventData m_event_data;
@@ -553,7 +568,10 @@ void JetRCone::setup_chain()
   enable("ep_status", &ed.ep_status);
   enable("is_flow_failure_iter", &ed.is_flow_failure);
   enable("calo_v2_iter", &ed.calo_v2);
-  if (m_has_timing)
+  m_has_cone_time = std::ranges::all_of(m_radius_tag, [this](const char *r)
+                                       { return m_chain->GetBranch(std::format("rcone_{}_sub1_t", r).c_str()) != nullptr; });
+  std::cout << std::format("Cone time: {}\n", m_has_cone_time ? "yes" : "no (trees before 12-14-26)");
+  if (m_has_timing || m_has_cone_time)
   {
     enable("t0", &ed.t0);
   }
@@ -591,6 +609,10 @@ void JetRCone::setup_chain()
     enable(std::format("rcone_{}_phi", r), &cd.phi);
     enable(std::format("rcone_{}_pt", r), &cd.pt);
     enable(std::format("rcone_{}_sub1_pt", r), &cd.pt_sub);
+    if (m_has_cone_time)
+    {
+      enable(std::format("rcone_{}_sub1_t", r), &cd.t_sub);
+    }
   }
 }
 
@@ -738,6 +760,21 @@ void JetRCone::init_hists()
       h.hJesClosure->GetXaxis()->SetBinLabel(2, std::format("|f(p_{{T}}^{{raw}}) - p_{{T}}^{{calib}}| > {:g} p_{{T}}^{{calib}}", m_jes_closure_tol).c_str());
     }
 
+    if (m_has_cone_time)
+    {
+      for (size_t ic = 0; ic < m_n_qa_cent; ++ic)
+      {
+        const double lo = m_qa_cent_edges[ic];
+        const double hi = m_qa_cent_edges[ic + 1];
+        h.h2ConeTimePt[ic] = book<TH2D>(std::format("h2ConeTimePt_{}_cent{:.0f}_{:.0f}", r, lo, hi),
+                                        std::format("Random Cones (Subtracted), {}, {:.0f}-{:.0f}%; Cone {}; t_{{cone}} - t_{{0}}^{{MBD}} [ns]", sel, lo, hi, pt_axis).c_str(),
+                                        m_bins_pt, m_pt_low, m_pt_high, m_bins_dt, m_dt_low, m_dt_high);
+      }
+      h.hConeNoTimePt = book<TH1D>(std::format("hConeNoTimePt_{}", r),
+                                   std::format("Random Cones without a Time (No Tower above 0.1 GeV), {}; Cone {}; Cones", sel, pt_axis).c_str(),
+                                   m_bins_pt, m_pt_low, m_pt_high);
+    }
+
     const std::string dphi_axis = "|#phi_{cone} - #Psi_{2}| (folded) [rad]";
     for (size_t ip = 0; ip < N_PLANES; ++ip)
     {
@@ -880,6 +917,18 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
   {
     h.pConeBkgPt->Fill(cent, cd.pt - cd.pt_sub);
     h.h2ConeEtaPhi->Fill(cd.eta, cd.phi);
+    if (m_has_cone_time)
+    {
+      const int iqc = qa_cent_class(cent);
+      if (!std::isfinite(cd.t_sub))
+      {
+        h.hConeNoTimePt->Fill(cd.pt_sub);
+      }
+      else if (iqc >= 0)
+      {
+        h.h2ConeTimePt[static_cast<size_t>(iqc)]->Fill(cd.pt_sub, cd.t_sub - ed.t0);
+      }
+    }
     if (psi != nullptr)
     {
       for (size_t ip = 0; ip < N_PLANES; ++ip)
@@ -1063,6 +1112,15 @@ void JetRCone::save_results() const
     std::cout << std::format("Cones {}: {:.0f} in |eta| < {:.1f}, {:.0f} outside it, {:.0f} outside the vertex range (selected events)\n",
                              m_radius_tag[ir], h.h2ConeSubPtCent[SEL]->GetEntries(), m_jet_eta_max[ir], h.hConeEtaCutCent->GetEntries(),
                              h.hConeOutOfRangeCent->GetEntries());
+    if (m_has_cone_time)
+    {
+      double n_time = 0;
+      for (const TH2 *h2 : h.h2ConeTimePt)
+      {
+        n_time += h2->GetEntries();
+      }
+      std::cout << std::format("Cone time {}: {:.0f} cones with a time, {:.0f} without\n", m_radius_tag[ir], n_time, h.hConeNoTimePt->GetEntries());
+    }
     if (m_has_jes)
     {
       std::cout << std::format("JES closure {}: {:.0f} jets checked, {:.0f} disagree with pt_calib (must be 0)\n", m_radius_tag[ir],
