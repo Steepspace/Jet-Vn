@@ -51,6 +51,14 @@
 // time or no finite x: not filled), and the in-time cones per event class (h2ConeSubPtCent_tw, as h2JetRawPtCent_tw;
 // cones without a time or a finite x are not in time), so 1 - in time / all is the fraction cut for both.
 //
+// Vector-sum cone pT (trees with rcone_r0X_sub1_pt_vec; older trees: no such hists): rcone_r0X_sub1_pt is the signed
+// scalar sum of the tower ET, the jet pT the magnitude of the summed momentum vector. pt_vec = |sum of the tower ET
+// vectors| is the cone pT as a jet's (never negative). h2ConeSubPtVecCent (and _tw with the cone timing cut) as
+// h2ConeSubPtCent, and with the JES file h2ConeSubVecCalibPtCent (calibrated at pt_vec). As the jets (pass_jet), only
+// cones with energy > 0: a cone of negative energy sum has pt_vec ~ |scalar pT|, so without the cut the negative side
+// would fold onto the positive one. Cones with energy <= 0 (and pt_vec = 0 in the calibrated hist) go to the
+// underflow, so every hist still holds every cone.
+//
 // Cones vs the event plane (tasks/jet-v2-bias.md, Step 1; selected events only): Delta phi = |phi_cone - Psi_2| folded
 // into [0, pi/2], with Psi_2 = atan2(qy, qx) / 2 of the flattened n = 2 Q of the sEPD North+South (qx_NS: the plane of
 // the iter flow subtraction), and of each arm (qx_S, qx_N) as a cross-check. <cone pT> vs (centrality, Delta phi) for
@@ -167,6 +175,8 @@ class JetRCone
   static constexpr int m_bins_pt_cal = 800;
   static constexpr double m_pt_cal_high = 200;
   static constexpr double m_pt_not_calib = -1;
+  // vector-sum cone pT of the cones with energy <= 0 (cut as the jets): the underflow of the raw pT axis
+  static constexpr double m_pt_vec_cut = m_pt_low - 1;
   // Cone time - MBD t0: 0.25 ns bins, -20 - 20 ns
   static constexpr int m_bins_dt = 160;
   static constexpr double m_dt_low = -20;
@@ -258,6 +268,7 @@ class JetRCone
     double t_sub{0};    // NOLINT(misc-non-private-member-variables-in-classes) time of the subtracted cone [ns], NaN if none
     double e_sub{0};        // NOLINT(misc-non-private-member-variables-in-classes) energy of the subtracted cone (timing)
     double ohcal_e_sub{0};  // NOLINT(misc-non-private-member-variables-in-classes) its OHCal part (timing)
+    double pt_vec_sub{0};   // NOLINT(misc-non-private-member-variables-in-classes) vector-sum pT of the subtracted cone
   };
 
   struct EventData
@@ -293,6 +304,10 @@ class JetRCone
     // [event class]: cones inside the acceptance and jets passing the cuts, vs centrality
     std::array<TH2 *, N_EV_CLASSES> h2ConeSubPtCent{};    // subtracted cone pT (the fake jet candidate)
     std::array<TH2 *, N_EV_CLASSES> h2ConeSubPtCent_tw{};  // in-time cones (cone time and timing files)
+    // vector-sum cone pT (trees with pt_vec): all cones, in-time cones (cone timing cut), calibrated (JES file)
+    std::array<TH2 *, N_EV_CLASSES> h2ConeSubPtVecCent{};
+    std::array<TH2 *, N_EV_CLASSES> h2ConeSubPtVecCent_tw{};
+    std::array<TH2 *, N_EV_CLASSES> h2ConeSubVecCalibPtCent{};
     std::array<TH2 *, N_EV_CLASSES> h2ConeUnsubPtCent{};  // unsubtracted cone pT
     std::array<TH2 *, N_EV_CLASSES> h2JetRawPtCent{};     // jet raw pT
     std::array<TH2 *, N_EV_CLASSES> h2JetRawPtCent_tw{};  // in-time jets (timing only)
@@ -362,6 +377,7 @@ class JetRCone
   bool m_has_jes{false};
   bool m_has_cone_time{false};  // trees with rcone_r0X_sub1_t
   bool m_has_cone_tcorr{false};  // cone time and the timing files: corrected cone time and the cone timing cut
+  bool m_has_cone_ptvec{false};  // trees with rcone_r0X_sub1_pt_vec
 
   // --- State ---
   EventData m_event_data;
@@ -590,6 +606,9 @@ void JetRCone::setup_chain()
                                        { return m_chain->GetBranch(std::format("rcone_{}_sub1_t", r).c_str()) != nullptr; });
   std::cout << std::format("Cone time: {}\n", m_has_cone_time ? "yes" : "no (trees before 12-14-26)");
   m_has_cone_tcorr = m_has_cone_time && m_has_timing;
+  m_has_cone_ptvec = std::ranges::all_of(m_radius_tag, [this](const char *r)
+                                        { return m_chain->GetBranch(std::format("rcone_{}_sub1_pt_vec", r).c_str()) != nullptr; });
+  std::cout << std::format("Cone vector-sum pT: {}\n", m_has_cone_ptvec ? "yes" : "no (trees without rcone_r0X_sub1_pt_vec)");
   if (m_has_timing || m_has_cone_time)
   {
     enable("t0", &ed.t0);
@@ -635,9 +654,16 @@ void JetRCone::setup_chain()
     {
       enable(std::format("rcone_{}_sub1_t", r), &cd.t_sub);
     }
-    if (m_has_cone_tcorr)
+    if (m_has_cone_ptvec)
+    {
+      enable(std::format("rcone_{}_sub1_pt_vec", r), &cd.pt_vec_sub);
+    }
+    if (m_has_cone_ptvec || m_has_cone_tcorr)
     {
       enable(std::format("rcone_{}_sub1_energy", r), &cd.e_sub);
+    }
+    if (m_has_cone_tcorr)
+    {
       enable(std::format("rcone_{}_sub1_ohcal_energy", r), &cd.ohcal_e_sub);
     }
   }
@@ -725,6 +751,25 @@ void JetRCone::init_hists()
         h.h2ConeSubPtCent_tw[k] = book<TH2D>(std::format("h2ConeSubPtCent_{}{}_tw", r, sfx),
                                              std::format("In-Time Random Cones (Subtracted), {}; {}; Cone {}", lab, cent_axis, pt_axis).c_str(),
                                              m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+      }
+      if (m_has_cone_ptvec)
+      {
+        const std::string vec_axis = "Cone p_{T} (Vector Sum, UE-Subtracted, No JES) [GeV]";
+        h.h2ConeSubPtVecCent[k] = book<TH2D>(std::format("h2ConeSubPtVecCent_{}{}", r, sfx),
+                                             std::format("Random Cones (Subtracted, Vector-Sum p_{{T}}), {}; {}; {}", lab, cent_axis, vec_axis).c_str(),
+                                             m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+        if (m_has_cone_tcorr)
+        {
+          h.h2ConeSubPtVecCent_tw[k] = book<TH2D>(std::format("h2ConeSubPtVecCent_{}{}_tw", r, sfx),
+                                                  std::format("In-Time Random Cones (Subtracted, Vector-Sum p_{{T}}), {}; {}; {}", lab, cent_axis, vec_axis).c_str(),
+                                                  m_bins_cent, m_cent_low, m_cent_high, m_bins_pt, m_pt_low, m_pt_high);
+        }
+        if (m_has_jes)
+        {
+          h.h2ConeSubVecCalibPtCent[k] = book<TH2D>(std::format("h2ConeSubVecCalibPtCent_{}{}", r, sfx),
+                                                    std::format("Random Cones (Subtracted, Vector-Sum p_{{T}} > 0; Others in the Underflow), {}; {}; Cone {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                                    m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+        }
       }
       h.h2ConeUnsubPtCent[k] = book<TH2D>(std::format("h2ConeUnsubPtCent_{}{}", r, sfx),
                                           std::format("Random Cones (Unsubtracted), {}; {}; Cone p_{{T}} (no UE subtraction) [GeV]", lab, cent_axis).c_str(),
@@ -955,6 +1000,21 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
 
   h.h2ConeSubPtCent[cls]->Fill(cent, cd.pt_sub);
   h.h2ConeUnsubPtCent[cls]->Fill(cent, cd.pt);
+  // vector-sum pT, energy > 0 as the jets; the others in the underflow
+  const double pt_vec = (m_has_cone_ptvec && cd.e_sub > 0) ? cd.pt_vec_sub : m_pt_vec_cut;
+  if (m_has_cone_ptvec)
+  {
+    if (!std::isfinite(cd.pt_vec_sub) || !std::isfinite(cd.e_sub))
+    {
+      throw std::runtime_error(std::format("Random cone {} vector-sum pT or energy not finite (run {} event {})", m_radius_tag[ir], ed.run, ed.event));
+    }
+    h.h2ConeSubPtVecCent[cls]->Fill(cent, pt_vec);
+    if (m_has_jes)
+    {
+      const auto vec = static_cast<float>(pt_vec);
+      h.h2ConeSubVecCalibPtCent[cls]->Fill(cent, vec > 0 ? jes_calib(ir, vec, static_cast<float>(ed.zvtx), static_cast<float>(cd.eta)) : m_pt_not_calib);
+    }
+  }
   if (m_has_cone_tcorr)
   {
     // the jets' timing cut, x = OHCal fraction of the subtracted cone (NaN for a cone of zero energy: not in time)
@@ -963,6 +1023,10 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
     if (m_timing[ir].in_window(tc))
     {
       h.h2ConeSubPtCent_tw[cls]->Fill(cent, cd.pt_sub);
+      if (m_has_cone_ptvec)
+      {
+        h.h2ConeSubPtVecCent_tw[cls]->Fill(cent, pt_vec);
+      }
     }
     const int iqc = qa_cent_class(cent);
     if (cls == SEL && iqc >= 0 && std::isfinite(tc))
