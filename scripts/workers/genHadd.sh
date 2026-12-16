@@ -32,16 +32,21 @@ fi
 
 # 1. Read the list file and copy those specific files to scratch
 # This is safer than reading directly from GPFS/Lustre if network is busy
-echo "Copying files from list..."
+n_files=$(grep -c . "$input_list_file")
+echo "Copying $n_files files from list..."
+SECONDS=0
 while read -r file; do
-    cp -v "$file" .
+    cp "$file" . || echo "cp failed: $file" >&2
 done < "$input_list_file"
+echo "Copied $n_files files ($(du -sh --total ./*.root | tail -1 | cut -f1)) in ${SECONDS} s"
 
 # 2. Run hadd
 # We use *.root because we just copied them here.
 # WARNING: Ensure the input_list_file doesn't contain the name of the output_filename!
 echo "Running hadd..."
+SECONDS=0
 hadd -f -k "$output_filename" *.root
+echo "hadd finished in ${SECONDS} s"
 
 # 3. Transfer back
 echo "Transferring output to $output_dir"
