@@ -49,7 +49,10 @@
 // jet ohcal_frac of FastJetAlgoSub: the OHCal constituents' energy over the jet energy, subtracted towers). Selected
 // events: corrected time vs raw pT per 20 % class for the cones and the jets (h2ConeTimeCorrPt, h2JetTimeCorrPt; no
 // time or no finite x: not filled), and the in-time cones per event class (h2ConeSubPtCent_tw, as h2JetRawPtCent_tw;
-// cones without a time or a finite x are not in time), so 1 - in time / all is the fraction cut for both.
+// cones without a time or a finite x are not in time), so 1 - in time / all is the fraction cut for both. The in-time
+// cones also fill copies of the calibrated and mirrored calibrated cone hists (h2ConeSubCalibPtCent_tw,
+// h2ConeMirrorCalibPtCent_tw; JES file) and of the cone pT vs Delta phi per 10 % class (h2ConeSubPtDphi_..._tw), for
+// comparing in-time cones with in-time jets everywhere (from 12-16-26).
 //
 // Vector-sum cone pT (trees with rcone_r0X_sub1_pt_vec; older trees: no such hists): rcone_r0X_sub1_pt is the signed
 // scalar sum of the tower ET, the jet pT the magnitude of the summed momentum vector. pt_vec = |sum of the tower ET
@@ -325,6 +328,7 @@ class JetRCone
     std::array<TProfile2D *, N_PLANES> p2ConeSubPtDphi{};
     std::array<TProfile2D *, N_PLANES> p2ConeUnsubPtDphi{};
     std::array<TH2 *, m_n_cent10> h2ConeSubPtDphi{};
+    std::array<TH2 *, m_n_cent10> h2ConeSubPtDphi_tw{};  // in-time cones (cone time and timing files)
     // Calibrated pT [event class] vs centrality: jets (stored pt_calib, all and in time); with the JES file, the
     // subtracted cones (raw pT > 0) and the mirrored cones (raw pT < 0, calibrated at |raw pT|), the others in the
     // underflow
@@ -332,6 +336,8 @@ class JetRCone
     std::array<TH2 *, N_EV_CLASSES> h2JetCalibPtCent_tw{};
     std::array<TH2 *, N_EV_CLASSES> h2ConeSubCalibPtCent{};
     std::array<TH2 *, N_EV_CLASSES> h2ConeMirrorCalibPtCent{};
+    std::array<TH2 *, N_EV_CLASSES> h2ConeSubCalibPtCent_tw{};     // in-time cones (cone time and timing files)
+    std::array<TH2 *, N_EV_CLASSES> h2ConeMirrorCalibPtCent_tw{};
     // With the JES file, selected events: raw vs calibrated cone pT (0-60 %, the cone version of h2JetCalibRawPt);
     // the JES closure on the jets (checked, disagreeing)
     TH2 *h2ConeCalibRawPt{nullptr};
@@ -804,6 +810,15 @@ void JetRCone::init_hists()
         h.h2ConeMirrorCalibPtCent[k] = book<TH2D>(std::format("h2ConeMirrorCalibPtCent_{}{}", r, sfx),
                                                   std::format("Mirrored Random Cones (Subtracted, Raw p_{{T}} < 0 at |p_{{T}}|; Others in the Underflow), {}; {}; Cone {}", lab, cent_axis, pt_cal_axis).c_str(),
                                                   m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+        if (m_has_cone_tcorr)
+        {
+          h.h2ConeSubCalibPtCent_tw[k] = book<TH2D>(std::format("h2ConeSubCalibPtCent_{}{}_tw", r, sfx),
+                                                    std::format("In-Time Random Cones (Subtracted, Raw p_{{T}} > 0; Others in the Underflow), {}; {}; Cone {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                                    m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+          h.h2ConeMirrorCalibPtCent_tw[k] = book<TH2D>(std::format("h2ConeMirrorCalibPtCent_{}{}_tw", r, sfx),
+                                                       std::format("In-Time Mirrored Random Cones (Subtracted, Raw p_{{T}} < 0 at |p_{{T}}|; Others in the Underflow), {}; {}; Cone {}", lab, cent_axis, pt_cal_axis).c_str(),
+                                                       m_bins_cent, m_cent_low, m_cent_high, m_bins_pt_cal, 0, m_pt_cal_high);
+        }
       }
     }
 
@@ -897,6 +912,12 @@ void JetRCone::init_hists()
       h.h2ConeSubPtDphi[ic] = book<TH2D>(std::format("h2ConeSubPtDphi_{}_cent{:.0f}_{:.0f}", r, lo, hi),
                                          std::format("{}, #Psi_{{2}} of sEPD NS, {:.0f}-{:.0f}%; {}; Cone {}", sel, lo, hi, dphi_axis, pt_axis).c_str(),
                                          m_bins_dphi, 0, m_dphi_high, m_bins_pt, m_pt_low, m_pt_high);
+      if (m_has_cone_tcorr)
+      {
+        h.h2ConeSubPtDphi_tw[ic] = book<TH2D>(std::format("h2ConeSubPtDphi_{}_cent{:.0f}_{:.0f}_tw", r, lo, hi),
+                                              std::format("In-Time Cones, {}, #Psi_{{2}} of sEPD NS, {:.0f}-{:.0f}%; {}; Cone {}", sel, lo, hi, dphi_axis, pt_axis).c_str(),
+                                              m_bins_dphi, 0, m_dphi_high, m_bins_pt, m_pt_low, m_pt_high);
+      }
     }
   }
 
@@ -1015,12 +1036,14 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
       h.h2ConeSubVecCalibPtCent[cls]->Fill(cent, vec > 0 ? jes_calib(ir, vec, static_cast<float>(ed.zvtx), static_cast<float>(cd.eta)) : m_pt_not_calib);
     }
   }
+  bool in_time = false;  // the jets' timing cut (with the cone time and the timing files)
   if (m_has_cone_tcorr)
   {
     // the jets' timing cut, x = OHCal fraction of the subtracted cone (NaN for a cone of zero energy: not in time)
     const double x = cd.e_sub != 0 ? cd.ohcal_e_sub / cd.e_sub : std::numeric_limits<double>::quiet_NaN();
     const double tc = JetEventSel::time_corr(m_timing[ir], cd.t_sub, x, ed.t0);
-    if (m_timing[ir].in_window(tc))
+    in_time = m_timing[ir].in_window(tc);
+    if (in_time)
     {
       h.h2ConeSubPtCent_tw[cls]->Fill(cent, cd.pt_sub);
       if (m_has_cone_ptvec)
@@ -1045,6 +1068,11 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
     const double mirror = raw < 0 ? jes_calib(ir, -raw, zvtx, eta) : m_pt_not_calib;
     h.h2ConeSubCalibPtCent[cls]->Fill(cent, calib);
     h.h2ConeMirrorCalibPtCent[cls]->Fill(cent, mirror);
+    if (in_time)
+    {
+      h.h2ConeSubCalibPtCent_tw[cls]->Fill(cent, calib);
+      h.h2ConeMirrorCalibPtCent_tw[cls]->Fill(cent, mirror);
+    }
     if (cls == SEL && raw > 0)
     {
       h.h2ConeCalibRawPt->Fill(calib, cd.pt_sub);
@@ -1076,6 +1104,10 @@ void JetRCone::fill_cone(size_t ir, EvClass cls, const std::array<double, N_PLAN
       }
       const auto ic = static_cast<size_t>(cent / m_cent10_width);  // cent in [0, 60)
       h.h2ConeSubPtDphi[ic]->Fill(fold_dphi(cd.phi, (*psi)[PLANE_NS]), cd.pt_sub);
+      if (in_time)
+      {
+        h.h2ConeSubPtDphi_tw[ic]->Fill(fold_dphi(cd.phi, (*psi)[PLANE_NS]), cd.pt_sub);
+      }
     }
   }
 }
