@@ -8,6 +8,8 @@ Sections (each in its own subdirectory of the output directory):
    main-bunch peak and of the early and late satellite peaks; a run is good when its main peak is within
    +-T0_MAIN_CUT of zero, else an outlier. Same method as the MBD t0 checks of plot_jet_iternf_timing.py, without the
    jet parts. Plots M1-M5, per_run_mbd_t0.csv and the good and outlier run lists.
+2. z vertex (zvtx/): the MBD z vertex of the MB events that fired Trig 12 or Trig 14 (hZVertex_Trig12_or_Trig14_MB),
+   summed over all runs, with the fractions of the events inside and outside |z| < ZVTX_CUT cm. Plot Z1.
 """
 
 import argparse
@@ -19,10 +21,15 @@ import pickle
 import sys
 import textwrap
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import mplhep as hep
 import numpy as np
 import uproot
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "jets"))
+from plot_jet_bkgsub_compare import save_fig                                      # noqa: E402
 from plot_jet_noflow_compare import parse_list_file                               # noqa: E402
 from plot_jet_iternf_timing import (StageTimer, T0_MAIN_CUT, T0_PEAK_HALF,       # noqa: E402
                                     T0_PEAK_MIN_FRAC, T0_WINDOWS, fit_t0_peaks, plot_run_rows, plot_t0_dists,
@@ -30,7 +37,10 @@ from plot_jet_iternf_timing import (StageTimer, T0_MAIN_CUT, T0_PEAK_HALF,      
 
 # The hT0Corrected selection of the production: EventQA with set_zvtx_max(10), set_cent_max(100)
 T0_INFO = r"MB, $|z| < 10$ cm, 0–100%"
-CACHE_VERSION = 1   # bump when the cached inputs change, so old caches are not reused
+ZVTX_HIST = "hZVertex_Trig12_or_Trig14_MB"
+ZVTX_CUT = 10.0     # |z| cut of the analysis [cm]
+ZVTX_XMAX = 80.0    # x range of Z1 [cm]; the fractions use the full histogram
+CACHE_VERSION = 2   # bump when the cached inputs change, so old caches are not reused
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -38,15 +48,18 @@ CACHE_VERSION = 1   # bump when the cached inputs change, so old caches are not 
 # ---------------------------------------------------------------------------------------------------------------------
 
 def load_run(task):
-    """The per-run inputs: (run, dict) with t0 (values, edges) of hT0Corrected and lumi [ub^-1] (None if absent),
-    or (run, None) if hT0Corrected is missing."""
+    """The per-run inputs: (run, dict) with t0 (values, edges) of hT0Corrected, zvtx (values with under- and overflow,
+    edges) of ZVTX_HIST (None if absent) and lumi [ub^-1] (None if absent), or (run, None) if hT0Corrected is
+    missing."""
     run, path = task
     try:
         with uproot.open(path) as rf:
             h = rf["hT0Corrected"]
             # hLuminosity is in nb^-1 in its first bin (|z| < 10 cm & MBD trigger)
             lumi = float(rf["hLuminosity"].values()[0]) * 1000.0 if "hLuminosity" in rf else None
-            return run, {"t0": (h.values().astype(np.float64), h.axis().edges()), "lumi": lumi}
+            hz = rf[ZVTX_HIST] if ZVTX_HIST in rf else None
+            zvtx = (hz.values(flow=True).astype(np.float64), hz.axis().edges()) if hz is not None else None
+            return run, {"t0": (h.values().astype(np.float64), h.axis().edges()), "zvtx": zvtx, "lumi": lumi}
     except (KeyError, OSError) as e:
         print(f"Warning: run {run}: {e}, skipping")
         return run, None
@@ -226,13 +239,63 @@ def mbd_t0_checks(t0_qa, runs, lumi, mdir, args):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# z vertex
+# ---------------------------------------------------------------------------------------------------------------------
+
+def zvtx_check(zvtx, runs, lumi, zdir, args):
+    """Z1: the summed z vertex of the MB events with Trig 12 or Trig 14, and the fractions of the events inside and
+    outside |z| < ZVTX_CUT. zvtx: {run: (values with under- and overflow, edges)}. The under- and overflow count as
+    outside."""
+    have = [r for r in runs if zvtx[r] is not None]
+    if not have:
+        print(f"Warning: {ZVTX_HIST} missing in every run, no z-vertex plot")
+        return
+    if len(have) < len(runs):
+        print(f"Warning: {ZVTX_HIST} missing in {len(runs) - len(have)} runs: {run_ranges(runs, [zvtx[r] is None for r in runs])}")
+    e = zvtx[have[0]][1]
+    hf = sum(zvtx[r][0] for r in have)
+    h = hf[1:-1]
+    c = 0.5 * (e[:-1] + e[1:])
+    if not np.any(np.isclose(e, -ZVTX_CUT)) or not np.any(np.isclose(e, ZVTX_CUT)):
+        print(f"Warning: |z| = {ZVTX_CUT:g} cm is not a bin edge; the inside fraction uses the bin centers")
+    total = hf.sum()
+    inside = h[np.abs(c) < ZVTX_CUT].sum()
+    outside = total - inside
+    f_in, f_out = inside / total, outside / total
+    print(f"z vertex ({ZVTX_HIST}), {len(have)} runs, {total:.4e} events: |z| < {ZVTX_CUT:g} cm {inside:.4e} "
+          f"({100 * f_in:.2f}%), outside {outside:.4e} ({100 * f_out:.2f}%; under/overflow {hf[0] + hf[-1]:.0f})")
+
+    hep.style.use("ATLAS")
+    fig, ax = plt.subplots(figsize=(10, 7))
+    ax.axvspan(-ZVTX_CUT, ZVTX_CUT, color="#2166ac", alpha=0.15, linewidth=0)
+    scale = 10.0 ** np.floor(np.log10(h.max()))                    # y in units of 10^n, so no offset text above the axes
+    ax.stairs(h / scale, e, color="black", linewidth=1.8)
+    for x in (-ZVTX_CUT, ZVTX_CUT):
+        ax.axvline(x, color="#2166ac", linestyle="--", linewidth=1.3)
+    ax.set_xlim(max(e[0], -ZVTX_XMAX), min(e[-1], ZVTX_XMAX))
+    ax.set_ylim(0, h.max() / scale * 1.45)
+    ax.set_xlabel(r"MBD $z_{\mathrm{vtx}}$ [cm]")
+    ax.set_ylabel(rf"Events / {np.diff(e)[0]:g} cm [$10^{{{np.log10(scale):.0f}}}$]")
+    ax.text(0.03, 0.96, "MB, Trig 12 | Trig 14\n" + rf"{total / 1e9:.1f} $\times$ 10$^{{9}}$ events", transform=ax.transAxes,
+            ha="left", va="top", fontsize=18)
+    ax.text(0.97, 0.96, rf"$|z|$ < {ZVTX_CUT:g} cm: {100 * f_in:.1f}%" "\n" rf"$|z|$ $\geq$ {ZVTX_CUT:g} cm: "
+            rf"{100 * f_out:.1f}%", transform=ax.transAxes, ha="right", va="top", fontsize=18)
+    ax.text(0.0, 1.01, rf"{len(have)} runs ({min(have)}–{max(have)})"
+            + (rf", {lumi / 1e3:.3g} nb$^{{-1}}$ ($|z|$ < 10 cm)" if lumi is not None else ""),
+            transform=ax.transAxes, ha="left", va="bottom", fontsize=15)
+    plt.subplots_adjust(left=0.13, right=0.97, bottom=0.12, top=0.94)
+    save_fig(fig, zdir / "Z1_zvtx_trig12_or_trig14_mb.png", args.save_pdf)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------------------------------------------------
 
 def main():
-    parser = argparse.ArgumentParser(description="Run-by-run Event QA plots: MBD t0 peaks and outlier runs.")
+    parser = argparse.ArgumentParser(description="Run-by-run Event QA plots: MBD t0 peaks and outlier runs, z vertex.")
     parser.add_argument("-f", "--file", type=Path,
-                        default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-01-26/test.list"),
+                        default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-10-26/test.list"),
                         help="List of Event QA merged ROOT files named <run>.root (default: %(default)s)")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/event_qa"),
                         help="Output directory; each check writes to its own subdirectory (default: %(default)s)")
@@ -279,6 +342,8 @@ def main():
 
     mbd_t0_checks({r: loaded[r]["t0"] for r in runs}, runs, lumi, args.output_dir / "mbd_t0", args)
     tick("MBD t0")
+    zvtx_check({r: loaded[r]["zvtx"] for r in runs}, runs, lumi, args.output_dir / "zvtx", args)
+    tick("z vertex")
 
 
 if __name__ == "__main__":
