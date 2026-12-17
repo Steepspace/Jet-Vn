@@ -5,8 +5,12 @@ macros/analysis/Jet-RCone.C): the random-cone spectrum over the jet spectrum, at
 Cones and jets: the towers of the iterative UE subtraction with flow modulation (sEPD Psi_2), one random cone per radius
 per event; the jets at their raw pT (UE-subtracted, no jet energy scale correction), as the cones; both in |eta| < 0.9
 (R = 0.2) or 0.8 (R = 0.3). Events: the Jet-V2 selection (|z| < 10 cm, MB, Good Calo-Cent, calibrated sEPD event plane,
-no flow failure, |calo v2| < 0.48); the calo v2 cut events (_v2cut) are not used here. Jets: all jets, no timing cut
-(JET_SEL; the cones have no timing cut either). Until 12-14-26 the in-time jets.
+no flow failure, |calo v2| < 0.48); the calo v2 cut events (_v2cut) are not used here. Jets and cones in time (JET_SEL,
+CONE_SEL; from 12-16-26): the jets' timing cut, t - t0 - f(x) in the window of the timing files, applied to both (the cone
+x = OHCal energy / energy of the subtracted cone; cones without a time are cut). Every cone-vs-jet comparison uses them
+(S1, S2, F0-F5, the cone_jet_ratio CSV, the tail v2 and the bias prediction E4-E6); the cone-only description of the UE
+(C1-C5, R1, M1, cone_stats.csv, the modulation and resolution E1-E3) uses all cones. 12-14-26 to 12-15-26: all jets vs all
+cones; until 12-14-26: in-time jets vs all cones.
 
 Per 20% centrality class, in 1 GeV bins (the class's events cancel in the ratio):
   independent cones   N_ind = available area / cone area = 2 pi (2 eta_max) / (pi R^2) = 4 eta_max / R^2: 90.0 for
@@ -48,10 +52,18 @@ Outputs, under --output-dir:
                                     (all ratio plots: bins with < 10 cones not drawn)
   calib/M1_calib_map_<r>.png        P(pT_calib bin | raw bin) of the cones, 0-60%: what the calibration does to the cones
   spectra/S2_spectra_calib_<r>.png  S1 vs calibrated pT
+  spectra/S3_spectra_timing_<raw|calib>_<r>.png    the timing cut: cone (x N_ind) and jet spectra of all cones and
+                                    jets (dashed) and of the in-time ones (solid) per 20% class; lower panels in time /
+                                    all (kept fraction) of the cones and of the jets, binomial errors
   fakes/F1_cone_jet_ratio_calib_<r>.png   F0 vs calibrated pT (1 GeV bins)
   fakes/F2_cone_jet_ratio_calib_radii.png F1 per 20% class (three panels), R = 0.2 and 0.3 overlaid
   fakes/F3_mirror_jet_ratio_<r>.png, F4_mirror_jet_ratio_calib_<r>.png, F5_mirror_jet_ratio_calib_radii.png
                                     F0, F1, F2 with the mirrored negative side of the cones (UE only), log y
+  fakes/F6_timing_ratio_<raw|calib>_<r>.png        the timing cut: the cone/jet ratio of all cones and jets (no
+                                    timing cut) and of the in-time ones per 20% class (top), and in time / all (bottom)
+                                    = (cones kept / cones) / (jets kept / jets), binomial errors (subsets)
+  fakes/F7_timing_mirror_ratio_<raw|calib>_<r>.png F6 for the mirrored cones
+  csv/cone_jet_ratio_timing.csv     the F6 / F7 numbers per radius, pT type, cone type, 20% class and ratio bin
   runs/R1_runs.png                  per run: mean and RMS of the subtracted cone pT (0-20%, 20-40%), both radii
   csv/cone_jet_ratio.csv            cones, mirrored cones, jets and both ratios per 1 GeV bin (radius, raw /
                                     calibrated pT, 20% class)
@@ -83,7 +95,7 @@ jets. Outputs:
   event_plane/E2_modulation.png           a_true vs centrality (both radii, three planes) and the leftover fraction
   event_plane/E3_resolution.png           <cos 2(Psi_S - Psi_N)>, R_NS and R_S/R_N, from the event QA and from the cones
   event_plane/E4_tail_v2_<r>.png          v2 of the cone and mirrored-cone yields vs raw pT per 20% class
-  event_plane/E5_bias_prediction_<r>.png  jet v2 (all jets) vs calibrated pT window with the predicted bias terms
+  event_plane/E5_bias_prediction_<r>.png  jet v2 (JET_SEL jets) vs calibrated pT window with the predicted bias terms
   event_plane/E6_noflow_gap.png           v2 with minus without the flow subtraction: measured and predicted
   csv/cone_ep_modulation.csv              a (measured plane) and a_true per radius, plane, cone type and class
   csv/v2_bias_prediction.csv              the E5 / E6 numbers per radius, class and window
@@ -114,9 +126,10 @@ from plot_jet_iternf_timing import StageTimer, add_header          # noqa: E402
 from plot_jet_dijet_control import RADII                           # noqa: E402
 from plot_jet_dijet_timing import fmt_n                            # noqa: E402
 
-CACHE_VERSION = 6                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2;
+CACHE_VERSION = 7                                          # 2: no pDetaAcc (geometric N_ind); 3: cones vs Psi_2;
                                                            # 4: calibrated cones and jets; 5: cone and jet time;
-                                                           # 6: corrected time, in-time cones
+                                                           # 6: corrected time, in-time cones;
+                                                           # 7: in-time calibrated / mirrored / Delta phi cones
 JET_CALIB_MIN = 10.0                                       # the trees keep jets with calibrated pT >= this [GeV]
 # Start of the calibrated plots and CSV rows per radius [GeV]. R = 0.2: 12 GeV, not 10: its jets dip at 11-12 GeV
 # calibrated and pile up at 12-13 GeV (the cones do not), likely the 7 GeV seed-jet threshold of the iterative
@@ -130,9 +143,11 @@ COL20 = ("#1b9e77", "#d95f02", "#7570b3")
 R_COLOR = {"r02": "#e41a1c", "r03": "#377eb8"}
 R_MARKER = {"r02": "o", "r03": "s"}
 SELS = ("all", "tw")                                       # both read (cache); only JET_SEL is used
-JET_SEL = "all"                                            # jets vs the cones: no timing cut, as the cones
+JET_SEL = "tw"                                             # jets vs the cones: in time (the jets' timing cut)
+CONE_SEL = "tw"                                            # cones vs the jets: in time, as the jets
 SEL_SUFFIX = {"all": "", "tw": "_tw"}
 SEL_LABEL = {"all": "All jets (no timing cut)", "tw": "In-time jets"}
+SEL_LINE = {"all": "All cones and jets (no timing cut)", "tw": "In-time cones and jets"}[CONE_SEL]
 RAW_MAX = 40                                               # upper end of the raw pT axis of F0 [GeV]
 CALIB_MAX = 60                                             # upper end of the calibrated pT axis of S2 / CSV [GeV]
 RATIO_CALIB_MAX = 50                                       # ... of the calibrated ratio plots (F1, F2, F4, F5)
@@ -244,6 +259,11 @@ def load_run(task):
                     for obj, name in (("cone", "Cone"), ("jet", "Jet")):
                         d[f"tcorr_{obj}_{r}"] = np.stack([vals(f, f"h2{name}TimeCorrPt_{r}_cent{lo}_{hi}") for lo, hi in CENT20])
                     d[f"cone_tw_{r}"] = vals(f, f"h2ConeSubPtCent_{r}_tw")[1:-1]
+            if "h2ConeSubCalibPtCent_r02_tw" in f:                                   # in-time cones (12-16-26 on)
+                for r in RADII:
+                    d[f"ccal_tw_{r}"] = vals(f, f"h2ConeSubCalibPtCent_{r}_tw")[1:-1]
+                    d[f"cmir_tw_{r}"] = vals(f, f"h2ConeMirrorCalibPtCent_{r}_tw")[1:-1]
+                    d[f"h2dphi_tw_{r}"] = np.stack([vals(f, f"h2ConeSubPtDphi_{r}_cent{lo}_{hi}_tw")[1:-1] for lo, hi in CENT10])
         if ep_qa is not None and ep_qa.exists():
             with uproot.open(ep_qa) as g:
                 sw, sw2, n = prof_sums(g["pCos2DeltaPsi2_Cent"])
@@ -375,8 +395,12 @@ class Fakes:
         out[-1] = c[0]
         return out
 
+    def cones_cmp(self, r, lo, hi):
+        """The cones compared with the jets (CONE_SEL: in time or all), raw pT with flow."""
+        return self.t[f"cone{SEL_SUFFIX[CONE_SEL]}_{r}"][lo:hi].sum(0)
+
     def cone_counts(self, r, lo, hi, mirror=False):
-        c = self.cones(r, lo, hi)
+        c = self.cones_cmp(r, lo, hi)
         return self.mirror(c) if mirror else c
 
     # raw -> calibrated
@@ -444,10 +468,10 @@ class Fakes:
         """Calibrated counts (0.25 GeV bins, with flow) in 1 GeV bins (no flow): (edges, counts)."""
         return self.cal_edges[::4], counts[1:-1].reshape(-1, 4).sum(1)
 
-    def cones_calib(self, r, lo, hi, mirror=False):
-        """Cones at their calibrated pT (with flow; the cones not calibrated are in the underflow); mirror: the negative
-        side at |raw pT|."""
-        return self.t[f"{'cmir' if mirror else 'ccal'}_{r}"][lo:hi].sum(0)
+    def cones_calib(self, r, lo, hi, mirror=False, sel=CONE_SEL):
+        """Cones (sel: in time or all) at their calibrated pT (with flow; the cones not calibrated are in the underflow);
+        mirror: the negative side at |raw pT|."""
+        return self.t[f"{'cmir' if mirror else 'ccal'}{SEL_SUFFIX[sel]}_{r}"][lo:hi].sum(0)
 
     def jets_calib(self, r, sel, lo, hi):
         return self.t[f"jcal_{sel}_{r}"][lo:hi].sum(0)
@@ -457,6 +481,15 @@ class Fakes:
         e, cn = self.cal_1gev(self.cones_calib(r, lo, hi, mirror))
         _, j = self.cal_1gev(self.jets_calib(r, JET_SEL, lo, hi))
         return e, cn, cn, j, j
+
+    def counts_sel(self, r, lo, hi, kind, mirror, sel):
+        """1 GeV bins of kind (raw / calib), the cones and the jets of sel (all / in time): (edges, cones, jets)."""
+        if kind == "raw":
+            c = self.t[f"cone{SEL_SUFFIX[sel]}_{r}"][lo:hi].sum(0)
+            e, cn = self.raw_1gev(self.mirror(c) if mirror else c)
+            return e, cn, self.raw_1gev(self.jets(r, sel, lo, hi))[1]
+        e, cn = self.cal_1gev(self.cones_calib(r, lo, hi, mirror, sel))
+        return e, cn, self.cal_1gev(self.jets_calib(r, sel, lo, hi))[1]
 
 
 def ratio(r, cn, cv, j, jv):
@@ -1062,6 +1095,22 @@ def plot_times(c):
 # Spectra and fakes
 # ---------------------------------------------------------------------------------------------------------------------
 
+def log_spectra_axis(ax, vmax):
+    """Log y from 1 to the power of 10 above vmax (the highest drawn bin), a label at every power of 10, minor ticks."""
+    ax.set_ylim(1, 10 ** np.ceil(np.log10(vmax)))
+    ax.yaxis.set_major_locator(matplotlib.ticker.LogLocator(base=10, numticks=20))
+    ax.yaxis.set_minor_locator(matplotlib.ticker.LogLocator(base=10, subs=np.arange(2, 10), numticks=20))
+    ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+
+
+def in_range_max(y, e, x0, x1):
+    """Highest finite y of the bins (edges e) inside [x0, x1]."""
+    return float(np.nanmax(np.where((e[:-1] >= x0) & (e[1:] <= x1), y, np.nan)))
+
+
+S1_XLIM = (-5, 60)
+
+
 def plot_s1(c, r):
     """Jets and cones per GeV per 20% class (counts, not per event: the class's events cancel in the comparison); the
     description and the legend in a column right of the row."""
@@ -1071,24 +1120,29 @@ def plot_s1(c, r):
     k = 4
     e = fk.edges[::k]
     w = np.diff(e)
+    vmax = 0.0
     for (lo, hi), ax in zip(CENT20, axes.flat):
         sc = fk.n_ind(r)                                            # one cone per event: cones x N_ind
         for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
                                  (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
             cn = fk.cone_counts(r, lo, hi, mirror)[1:-1].reshape(-1, k).sum(1)
-            ax.stairs(np.where(cn > 0, cn * sc / w, np.nan), e, color=col, linewidth=2, label=lab)
+            y = np.where(cn > 0, cn * sc / w, np.nan)
+            ax.stairs(y, e, color=col, linewidth=2, label=lab)
+            vmax = max(vmax, in_range_max(y, e, *S1_XLIM))
         j = fk.jets(r, JET_SEL, lo, hi)[1:-1].reshape(-1, k).sum(1)
-        ax.stairs(np.where(j > 0, j / w, np.nan), e, color="black", linewidth=2, label=SEL_LABEL[JET_SEL])
+        y = np.where(j > 0, j / w, np.nan)
+        ax.stairs(y, e, color="black", linewidth=2, label=SEL_LABEL[JET_SEL])
+        vmax = max(vmax, in_range_max(y, e, *S1_XLIM))
         ax.axvspan(-30, fk.complete[r], color="0.85", lw=0, zorder=0)
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
     ax0 = axes.flat[0]
-    ax0.set_xlim(-5, 60)
-    ax0.set_ylim(1, 1e12)
+    ax0.set_xlim(*S1_XLIM)
+    log_spectra_axis(ax0, vmax)
     em = RADII[r]["eta_max"]
     info(axes.flat[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
                         "Iterative UE subtraction", "with flow modulation", EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure",
-                        r"$|v_{2}^{\mathrm{calo}}| < 0.48$", r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
+                        r"$|v_{2}^{\mathrm{calo}}| < 0.48$", SEL_LINE, r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
                         rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {RADII[r]['r']:g}^{{2}}) = {fk.n_ind(r):.1f}$",
                         f"Grey: jet sample incomplete", rf"(raw $p_{{T}} < {fk.complete[r]:g}$ GeV)"],
          x=1.04, y=1.0, fs=21)
@@ -1100,6 +1154,76 @@ def plot_s1(c, r):
     c.header(axes[2], r)
     fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
     c.save(fig, f"spectra/S1_spectra_{r}.png", adjust=False)
+
+
+SPEC_TCUT_X = {"raw": (-20, 60)}                            # [GeV]; calib: calib_start to CALIB_MAX
+SPEC_TCUT_YLIM = (0.0, 1.0)                                 # lower panels (in time / all)
+SPEC_TCUT_LS = {"all": dict(linestyle="--", linewidth=2), "tw": dict(linestyle="-", linewidth=2.5)}
+SPEC_TCUT_XSTEP = {"raw": 20, "calib": 10}                  # x tick spacing [GeV]
+SPEC_TCUT_LAB = {"all": "all (no timing cut)", "tw": "in time"}
+
+
+def plot_spectra_timing(c, r, kind):
+    """S3: the cone (x N_ind) and jet spectra per GeV of all cones and jets (dashed) and of the in-time ones (solid) per
+    20% class, raw or calibrated pT, 1 GeV bins (top); in time / all of the cones and of the jets (bottom), in the ratio
+    bins of kind (RATIO_BINS), binomial errors (subsets), drawn where all has >= MIN_CONES cones (jets)."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(2, 3, figsize=(30, 14), sharex=True, sharey="row",
+                             gridspec_kw={"wspace": 0.05, "hspace": 0.1, "height_ratios": (2, 1)})
+    x0, x1 = SPEC_TCUT_X.get(kind, (fk.calib_start[r], CALIB_MAX))
+    vmax = 0.0
+    redges = ratio_edges(kind, x0, x1)
+    xr, hw = 0.5 * (redges[1:] + redges[:-1]), 0.5 * np.diff(redges)
+    for (lo, hi), ax, axq in zip(CENT20, axes[0], axes[1]):
+        n = {}
+        for sel in SELS:
+            e, cn, j = fk.counts_sel(r, lo, hi, kind, False, sel)
+            w = np.diff(e)
+            for obj, v, col, sc in (("Cones", cn, CONE_COLOR, fk.n_ind(r)), ("Jets", j, "black", 1.0)):
+                y = np.where(v > 0, v * sc / w, np.nan)
+                ax.stairs(y, e, color=col, label=f"{obj}, {SPEC_TCUT_LAB[sel]}", **SPEC_TCUT_LS[sel])
+                vmax = max(vmax, in_range_max(y, e, x0, x1))
+                n[obj, sel] = rebin(e, v, redges)
+        for k, (obj, col, fmt) in enumerate((("Cones", CONE_COLOR, "s"), ("Jets", "black", "o"))):
+            na, nt = n[obj, "all"], n[obj, "tw"]
+            f = div(nt, na)
+            fe = np.sqrt(div(f * (1 - f), na))
+            ok = (na >= MIN_CONES) & np.isfinite(f)
+            axq.errorbar(xr[ok] + (k - 0.5) * 0.3, f[ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0), yerr=fe[ok], fmt=fmt,
+                         color=col, markersize=8, elinewidth=1.6, capsize=0)
+        axq.axhline(1, color="0.4", linestyle="--", linewidth=1.5)
+        if kind == "raw":
+            for a in (ax, axq):
+                a.axvspan(x0, fk.complete[r], color="0.85", lw=0, zorder=0)
+        ax.set_yscale("log")
+        ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
+        axq.set_xlabel(RAW_PT if kind == "raw" else f"Jet {CALIB_PT}", fontsize=24)
+        for a in (ax, axq):
+            a.tick_params(labelsize=22)
+        axq.tick_params(axis="x", pad=12)                     # the x labels clear of the 0 of the ratio axis
+    # x ticks: the start of the axis, then every SPEC_TCUT_XSTEP; none at the right edge (touches the next panel's)
+    step = SPEC_TCUT_XSTEP[kind]
+    axes[0, 0].set_xlim(x0, x1)
+    axes[0, 0].xaxis.set_major_locator(matplotlib.ticker.FixedLocator(
+        [x0, *np.arange(step * (np.floor(x0 / step) + 1), x1 - 1e-6, step)]))
+    log_spectra_axis(axes[0, 0], vmax)
+    axes[1, 0].set_ylim(*SPEC_TCUT_YLIM)
+    axes[0, 0].set_ylabel("Jets (or cones) per GeV", fontsize=24)
+    axes[1, 0].set_ylabel("In time / all", fontsize=24)
+    em = RADII[r]["eta_max"]
+    info(axes[0, 2], ["Timing cut: cone and jet spectra", *cone_lines(r)[1:], *STATUS_LINES,
+                      r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
+                      rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {RADII[r]['r']:g}^{{2}}) = {fk.n_ind(r):.1f}$",
+                      *(CALIB_LINES[1:] if kind == "calib" else
+                        ["Grey: jet sample incomplete", rf"(raw $p_{{T}} < {fk.complete[r]:g}$ GeV)"]),
+                      "Lower: in time / all (kept fraction),", "cones (squares) and jets (circles),",
+                      "binomial errors; " + bins_lines(kind)[0], bins_lines(kind)[1]], x=1.04, y=1.0, fs=21)
+    axes[1, 2].legend(*axes[0, 2].get_legend_handles_labels(), loc="lower left", bbox_to_anchor=(1.03, -0.02),
+                      fontsize=21, frameon=False, handlelength=2.2, labelspacing=0.3)
+    add_header(axes[0, 2], c.runs, RADII[r]["r"], c.lumi, fontsize=TIME_HEADER_FS)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.08, top=0.95)
+    c.save(fig, f"spectra/S3_spectra_timing_{kind}_{r}.png", adjust=False)
 
 
 STATUS_LINES = ["Iterative UE subtraction", "with flow modulation", EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure",
@@ -1180,7 +1304,7 @@ def plot_ratio_raw(c, r, mirror=False):
     ax.set_xlabel(RAW_PT, fontsize=24)
     ax.set_ylabel(RATIO_LAB[mirror], fontsize=24)
     ax.tick_params(labelsize=22)
-    info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, "All jets (no timing cut)", *bins_lines("raw"),
+    info(ax, [RATIO_TITLE[mirror], *cone_lines(r)[1:], *STATUS_LINES, SEL_LINE, *bins_lines("raw"),
               *(MIRROR_LINES if mirror else []), *ERR_LINES], x=1.03, y=1.0, fs=21)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
               labelspacing=0.25)
@@ -1234,18 +1358,28 @@ def plot_s2(c, r):
     fk = c.fk
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
+    xr = (fk.calib_start[r], CALIB_MAX)
+    vmax = 0.0
     for (lo, hi), ax in zip(CENT20, axes.flat):
         for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
                                  (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
             e, cn = fk.cal_1gev(fk.cones_calib(r, lo, hi, mirror))
-            ax.stairs(np.where(cn > 0, cn * fk.n_ind(r) / np.diff(e), np.nan), e, color=col, linewidth=2, label=lab)
+            y = np.where(cn > 0, cn * fk.n_ind(r) / np.diff(e), np.nan)
+            ax.stairs(y, e, color=col, linewidth=2, label=lab)
+            vmax = max(vmax, in_range_max(y, e, *xr))
         e, j = fk.cal_1gev(fk.jets_calib(r, JET_SEL, lo, hi))
-        ax.stairs(np.where(j > 0, j / np.diff(e), np.nan), e, color="black", linewidth=2, label=SEL_LABEL[JET_SEL])
+        y = np.where(j > 0, j / np.diff(e), np.nan)
+        ax.stairs(y, e, color="black", linewidth=2, label=SEL_LABEL[JET_SEL])
+        vmax = max(vmax, in_range_max(y, e, *xr))
         ax.set_yscale("log")
         ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
         ax.set_xlabel(f"Jet {CALIB_PT}")
-    axes[0].set_xlim(fk.calib_start[r], CALIB_MAX)
-    axes[0].set_ylim(1, 1e11)
+    axes[0].set_xlim(xr[0], xr[1] - 1e-3)                    # no label at the right edge (touches the next panel's)
+    axes[0].xaxis.set_major_locator(matplotlib.ticker.FixedLocator(   # a label at the start, then every 10 GeV
+        [xr[0], *np.arange(10 * (np.floor(xr[0] / 10) + 1), xr[1] - 1e-6, 10)]))
+    log_spectra_axis(axes[0], vmax)
+    for ax in axes:
+        ax.tick_params(axis="x", pad=12)                     # the x labels clear of the 10^0 label
     em = RADII[r]["eta_max"]
     info(axes[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
                    *STATUS_LINES, r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
@@ -1259,7 +1393,7 @@ def plot_s2(c, r):
     c.save(fig, f"spectra/S2_spectra_calib_{r}.png", adjust=False)
 
 
-CALIB_LINES = ["All jets (no timing cut)", "Cones calibrated as jets of the same",
+CALIB_LINES = [SEL_LINE, "Cones calibrated as jets of the same",
                r"raw $p_{T}$, $\eta$ and vertex"]
 
 
@@ -1321,6 +1455,115 @@ def plot_ratio_radii(c, mirror=False):
     fig.subplots_adjust(left=0.05, right=0.74, bottom=0.12, top=0.93)
     name = "F5_mirror_jet_ratio_calib_radii" if mirror else "F2_cone_jet_ratio_calib_radii"
     c.save(fig, f"fakes/{name}.png", adjust=False)
+
+
+# Timing cut: all vs in time
+# ---------------------------------------------------------------------------------------------------------------------
+
+TCUT_STYLE = {"all": dict(color="0.25", fmt="o", mfc="white", mew=2, label="All cones and jets (no timing cut)"),
+              "tw": dict(fmt="s", label="In-time cones and jets")}
+TCUT_YLIM = {False: (0.7, 1.3), True: (0.01, 1.2)}            # lower panels (in time / all; no 0 label at the x labels)
+TCUT_STEM = {False: "F6_timing_ratio", True: "F7_timing_mirror_ratio"}
+
+
+def timing_ratio(fk, r, lo, hi, kind, mirror):
+    """The cone/jet ratio of all and of the in-time cones and jets in the ratio bins (RATIO_BINS) of kind, and their
+    quotient q = in time / all = (cones kept / cones) / (jets kept / jets). The in-time cones and jets are subsets of all:
+    binomial errors on the kept fractions, added in quadrature for q. ok_<sel>: the ratio drawn (as in draw_ratio: >=
+    MIN_CONES cones, mirrored cones <= 1); ok: q drawn (>= MIN_CONES in-time cones; no <= 1 condition)."""
+    start, stop = (fk.complete[r], RAW_MAX) if kind == "raw" else (fk.calib_start[r], CALIB_MAX)
+    edges = ratio_edges(kind, start, stop)
+    d = {"edges": edges}
+    for sel in SELS:
+        e, cn, j = fk.counts_sel(r, lo, hi, kind, mirror, sel)
+        cn, j = rebin(e, cn, edges), rebin(e, j, edges)
+        d[f"cones_{sel}"], d[f"jets_{sel}"] = cn, j
+        d[f"ratio_{sel}"], d[f"ratio_err_{sel}"] = ratio(r, cn, cn, j, j)
+    fc, fj = div(d["cones_tw"], d["cones_all"]), div(d["jets_tw"], d["jets_all"])
+    rel2 = div(1 - fc, fc * d["cones_all"]) + div(1 - fj, fj * d["jets_all"])        # binomial var / f^2
+    d["cone_kept"], d["jet_kept"] = fc, fj
+    d["q"] = div(fc, fj)
+    d["q_err"] = d["q"] * np.sqrt(rel2)
+    for sel in SELS:
+        d[f"ok_{sel}"] = (d[f"cones_{sel}"] >= MIN_CONES) & np.isfinite(d[f"ratio_{sel}"])
+        if mirror:
+            d[f"ok_{sel}"] &= d[f"ratio_{sel}"] <= 1
+    d["ok"] = (d["cones_tw"] >= MIN_CONES) & np.isfinite(d["q"])
+    return d
+
+
+def plot_ratio_timing(c, r, kind, mirror=False):
+    """F6 (cones) / F7 (mirrored cones): the cone/jet ratio of F0 / F1 (F3 / F4) with all cones and jets (no timing cut)
+    and with the in-time ones overlaid, per 20% class (top; offset by -0.15 / +0.15 GeV), and in time / all (bottom)."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(2, 3, figsize=(30, 14), sharex=True, sharey="row",
+                             gridspec_kw={"wspace": 0.05, "hspace": 0.05, "height_ratios": (2, 1)})
+    col = MIRROR_COLOR if mirror else CONE_COLOR
+    pts = []
+    for (lo, hi), ax, axq in zip(CENT20, axes[0], axes[1]):
+        d = timing_ratio(fk, r, lo, hi, kind, mirror)
+        edges = d["edges"]
+        x, hw = 0.5 * (edges[1:] + edges[:-1]), 0.5 * np.diff(edges)
+        for k, sel in enumerate(SELS):
+            sty = {"color": col, **TCUT_STYLE[sel]}
+            ok = d[f"ok_{sel}"]
+            v, ve = d[f"ratio_{sel}"], d[f"ratio_err_{sel}"]
+            ax.errorbar(x[ok] + (k - 0.5) * 0.3, v[ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0), yerr=ve[ok],
+                        markersize=9, elinewidth=1.6, capsize=0, **sty)
+            pts.append((edges[1:][ok], v[ok]))
+        ok = d["ok"]
+        axq.errorbar(x[ok], d["q"][ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0), yerr=d["q_err"][ok], fmt="s",
+                     color=col, markersize=8, elinewidth=1.6, capsize=0)
+        axq.axhline(1, color="0.4", linestyle="--", linewidth=1.5)
+        ax.text(0.96, 0.05 if mirror else 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right",
+                va="bottom" if mirror else "top", fontsize=26, fontweight="bold")
+        axq.set_xlabel(RAW_PT if kind == "raw" else f"Jet {CALIB_PT}", fontsize=24)
+        for a in (ax, axq):
+            a.tick_params(labelsize=22)
+    start = fk.complete[r] if kind == "raw" else fk.calib_start[r]
+    ratio_axes(axes[0, 0], mirror, pts, start)
+    x0, x1 = axes[0, 0].get_xlim()
+    if x0 % 5 == 0:                                            # both ends on a tick: the labels of adjacent panels touch
+        axes[0, 0].set_xlim(x0, x1 - 1e-3)
+    axes[1, 0].set_ylim(*TCUT_YLIM[mirror])
+    axes[0, 0].set_ylabel(RATIO_LAB[mirror], fontsize=24)
+    axes[1, 0].set_ylabel("In time / all", fontsize=24)
+    info(axes[0, 2], [f"Timing cut: {RATIO_TITLE[mirror][0].lower()}{RATIO_TITLE[mirror][1:]}", *cone_lines(r)[1:],
+                      *STATUS_LINES, *(CALIB_LINES[1:] if kind == "calib" else []), *bins_lines(kind),
+                      *(MIRROR_LINES if mirror else []), *ERR_LINES, "Lower: in time / all =",
+                      "(cones kept / cones) / (jets kept / jets),", "binomial errors"], x=1.04, y=1.0, fs=21)
+    axes[1, 2].legend(*axes[0, 2].get_legend_handles_labels(), loc="lower left", bbox_to_anchor=(1.03, -0.02),
+                      fontsize=21, frameon=False, handletextpad=0.3, labelspacing=0.3)
+    add_header(axes[0, 2], c.runs, RADII[r]["r"], c.lumi, fontsize=TIME_HEADER_FS)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.08, top=0.95)
+    c.save(fig, f"fakes/{TCUT_STEM[mirror]}_{kind}_{r}.png", adjust=False)
+
+
+def write_timing_csv(c):
+    """csv/cone_jet_ratio_timing.csv: the F6 / F7 numbers per radius, pT type, cone type, 20% class and ratio bin."""
+    fk, out = c.fk, c.out / "csv"
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for r in RADII:
+        for kind in ("raw", "calib"):
+            for mirror in (False, True):
+                for lo, hi in CENT20:
+                    d = timing_ratio(fk, r, lo, hi, kind, mirror)
+                    for b in range(len(d["edges"]) - 1):
+                        rows.append({"radius": r, "pt_type": kind, "cones": "mirror" if mirror else "cone",
+                                     "cent_lo": lo, "cent_hi": hi, "pt_lo": d["edges"][b], "pt_hi": d["edges"][b + 1],
+                                     **{k: d[k][b] for k in ("cones_all", "jets_all", "ratio_all", "ratio_err_all",
+                                                             "cones_tw", "jets_tw", "ratio_tw", "ratio_err_tw",
+                                                             "cone_kept", "jet_kept", "q", "q_err")},
+                                     "drawn_all": int(d["ok_all"][b]), "drawn_tw": int(d["ok_tw"][b]),
+                                     "drawn_q": int(d["ok"][b])})
+    path = out / "cone_jet_ratio_timing.csv"
+    with path.open("w", newline="") as fh:
+        wr = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        wr.writeheader()
+        wr.writerows(rows)
+    print(f"Saved: {path}")
 
 
 # Runs
@@ -1402,7 +1645,7 @@ def ratio_err(p, cov):
 
 class EPMod:
     """The cone pT vs Delta phi = |phi_cone - Psi_2|: the modulation a of the mean (per 1% bin and plane), the
-    event-plane resolution, the v2 of the cone yields per raw bin, and the predicted bias of the jet v2 (all jets)."""
+    event-plane resolution, the v2 of the cone yields per raw bin, and the predicted bias of the jet v2 (JET_SEL jets)."""
 
     def __init__(self, inputs, fk):
         self.t, self.fk = inputs["tot"], fk
@@ -1490,7 +1733,7 @@ class EPMod:
         """Per 1 GeV raw bin: v2 in the measured NS plane (value, error) of the cone yield (positive side) and of the
         mirrored negative side, the mirrored counts m and s = dln m / dx; the summed (dphi, pT) hist H."""
         fk = self.fk
-        H = self.t[f"h2dphi_{r}"][lo // 10:hi // 10].sum(0)                              # (dphi, pT with flow)
+        H = self.t[f"h2dphi{SEL_SUFFIX[CONE_SEL]}_{r}"][lo // 10:hi // 10].sum(0)        # (dphi, pT with flow), CONE_SEL
         e = fk.raw_1gev(H[0])[0]
         pos = np.stack([fk.raw_1gev(row)[1] for row in H])
         mir = np.stack([fk.raw_1gev(fk.mirror(row))[1] for row in H])
@@ -1592,7 +1835,7 @@ class EPMod:
         return T @ np.where(use, mfine * vfine, 0), T @ np.where(use, mfine, 0), T @ mfine
 
     def predict(self, r, ic, v2meas):
-        """Rows per calibrated window of the 20% class: the bias terms and the measured v2 of all jets (flow, no flow)."""
+        """Rows per calibrated window of the 20% class: the bias terms and the measured v2 of the JET_SEL jets (flow, no flow)."""
         lo, hi = CENT20[ic]
         wj = self.jet_weights(r)
         a_sub, a_sub_e = self.a_true("sub", r, "NS", lo, hi, w=wj)
@@ -1802,7 +2045,7 @@ def plot_e4(c, ep, r):
 
 
 def plot_e5(c, rows, r):
-    """Measured jet v2 (all jets) vs calibrated window with the predicted bias terms, per 20% class."""
+    """Measured jet v2 (JET_SEL jets) vs calibrated window with the predicted bias terms, per 20% class."""
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
     ys = []
@@ -1828,9 +2071,9 @@ def plot_e5(c, rows, r):
     axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
     axes[0].set_ylabel(r"Jet $v_{2}$", fontsize=24)
     info(axes[2], [f"Anti-kt jets, R = {RADII[r]['r']:g}", rf"$|\eta| < {RADII[r]['eta_max']:g}$", *STATUS_LINES,
-                   r"Measured: $v_{2}\{\mathrm{SP}\}$, all jets", r"Bias from random cones vs $\Psi_{2}$:",
+                   rf"Measured: $v_{{2}}\{{\mathrm{{SP}}\}}$, {SEL_LABEL[JET_SEL].lower()}", r"Bias from random cones vs $\Psi_{2}$:",
                    r"$a_{\mathrm{sub}}$: leftover modulation of the mean", r"$\sigma^{2}(1 + 2\beta\cos 2\Delta\phi)$: cone variance",
-                   r"$N(p_{T}^{\mathrm{raw}})$: jet spectrum (all jets)"], x=1.04, y=1.0, fs=20)
+                   rf"$N(p_{{T}}^{{\mathrm{{raw}}}})$: jet spectrum ({SEL_LABEL[JET_SEL].lower()})", SEL_LINE], x=1.04, y=1.0, fs=20)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
     c.header(axes[2], r)
     fig.subplots_adjust(left=0.05, right=0.74, bottom=0.11, top=0.93)
@@ -1862,7 +2105,7 @@ def plot_e6(c, rows):
     axes[0].set_ylim(y.min() - 0.05, max(y.max(), 0) + 0.05)
     axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
     axes[0].set_ylabel(r"$v_{2}$(with flow subtraction) $-$ $v_{2}$(without)", fontsize=24)
-    info(axes[2], ["Flow vs no-flow UE subtraction", "Anti-kt jets, no timing cut", r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
+    info(axes[2], ["Flow vs no-flow UE subtraction", f"Anti-kt jets, {SEL_LABEL[JET_SEL].lower()}", r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
                    "Line: energy-scale shift only,", "slope n of the flow-subtracted jets", *STATUS_LINES[2:]],
          x=1.04, y=1.0, fs=20)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
@@ -1986,8 +2229,8 @@ def summary(c):
               f"calibrated above {fk.calib_complete[r]:g} GeV, plotted from {fk.calib_start[r]:g} GeV (with the jet map: {fk.map_complete[r]:g} GeV)")
         # direct calibration: the JES closure of Jet-RCone, every cone in both calibrated hists, no jet below the cut
         checked, bad = t[f"jesclos_{r}"]
-        n_cal = fk.cones_calib(r, 0, N_CENT).sum()
-        n_mir = fk.cones_calib(r, 0, N_CENT, True).sum()
+        n_cal = fk.cones_calib(r, 0, N_CENT, sel="all").sum()
+        n_mir = fk.cones_calib(r, 0, N_CENT, True, sel="all").sum()
         jall = fk.jets_calib(r, "all", 0, N_CENT)
         j_below = jall[:1 + np.searchsorted(fk.cal_edges, JET_CALIB_MIN)].sum()
         print(f"  JES closure: {checked:,.0f} jets checked, {bad:,.0f} disagree; cones in the calibrated / mirrored hists "
@@ -2016,6 +2259,9 @@ def summary(c):
             v, cn, eb = v[k0:k0 + len(em) - 1], cn[k0:k0 + len(em) - 1], em[:-1]
             sel = (eb >= fk.map_complete[r]) & (eb < 40) & (cn > 100)
             q = vm[sel] / v[sel]
+            if not len(q):
+                print(f"  {lo}-{hi}%: cone/jet ratio map / direct: no bin with > 100 cones")
+                continue
             at = ", ".join(f"{x:g}: {vm[eb == x][0] / v[eb == x][0]:.3f}" for x in (12, 15, 20, 25, 30) if (sel & (eb == x)).any())
             print(f"  {lo}-{hi}%: cone/jet ratio map / direct, {fk.map_complete[r]:g}-40 GeV: median {np.median(q):.3f}, "
                   f"range {q.min():.3f}-{q.max():.3f} ({at})")
@@ -2025,9 +2271,9 @@ def summary(c):
 
 def main():
     parser = argparse.ArgumentParser(description="Random cones vs jets at raw and calibrated pT (tasks/jet-random-cone-fakes.md)")
-    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-14-26/test.list"),
+    parser.add_argument("-f", "--file", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/jetRCone/12-16-26-v2/test.list"),
                         help="List of Jet-RCone ROOT files named <run>.root (default: %(default)s)")
-    parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-08-26/test.list"),
+    parser.add_argument("-l", "--lumi-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/f4a_bkgsub/12-15-26/test.list"),
                         help="List of the f4a hist files <run>.root, for hLuminosity and the event count (default: %(default)s)")
     parser.add_argument("--ep-qa-list", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/event_qa/12-10-26/test.list"),
                         help="List of the event QA files <run>.root, for <cos 2(Psi_S - Psi_N)> (default: %(default)s)")
@@ -2074,6 +2320,9 @@ def main():
             print(f"Saved the input cache {cache_path}")
     timer("inputs")
 
+    if not args.time_only and CONE_SEL == "tw" and "ccal_tw_r02" not in inputs["tot"]:
+        sys.exit("The inputs have no in-time calibrated cones (h2ConeSubCalibPtCent_r0X_tw: Jet-RCone from 12-16-26 with "
+                 "the timing files and trees with the cone time); rerun Jet-RCone, or use --time-only")
     fk = Fakes(inputs)
     c = Ctx(fk, inputs, None, args.output_dir, args.save_pdf)
     c.window = read_window(args.timing_window_file)
@@ -2115,11 +2364,16 @@ def main():
             plot_ratio_raw(c, r, mirror)
         plot_m1(c, r)
         plot_s2(c, r)
+        for kind in ("raw", "calib"):
+            plot_spectra_timing(c, r, kind)
         for mirror in (False, True):
             plot_ratio_calib(c, r, mirror)
+            for kind in ("raw", "calib"):
+                plot_ratio_timing(c, r, kind, mirror)
     plot_times(c)
     timer("plots")
     write_csvs(c)
+    write_timing_csv(c)
     write_mirror_csv(c)
     timer("csv")
 
