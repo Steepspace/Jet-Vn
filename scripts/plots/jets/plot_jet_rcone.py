@@ -63,6 +63,8 @@ Outputs, under --output-dir:
                                     timing cut) and of the in-time ones per 20% class (top), and in time / all (bottom)
                                     = (cones kept / cones) / (jets kept / jets), binomial errors (subsets)
   fakes/F7_timing_mirror_ratio_<raw|calib>_<r>.png F6 for the mirrored cones
+  fakes/F8_timing_ratio_calib_radii.png F2 with all (open) and in-time (filled) cones and jets, both radii; lower
+                                    panels in time / all per radius
   csv/cone_jet_ratio_timing.csv     the F6 / F7 numbers per radius, pT type, cone type, 20% class and ratio bin
   runs/R1_runs.png                  per run: mean and RMS of the subtracted cone pT (0-20%, 20-40%), both radii
   csv/cone_jet_ratio.csv            cones, mirrored cones, jets and both ratios per 1 GeV bin (radius, raw /
@@ -1540,6 +1542,58 @@ def plot_ratio_timing(c, r, kind, mirror=False):
     c.save(fig, f"fakes/{TCUT_STEM[mirror]}_{kind}_{r}.png", adjust=False)
 
 
+def plot_ratio_radii_timing(c):
+    """F8: F2 with all cones and jets (open) and the in-time ones (filled), R = 0.2 and 0.3, per 20% class (top; the
+    four sets offset by -0.3 / -0.1 / +0.1 / +0.3 GeV); in time / all per radius (bottom, offset -0.15 / +0.15 GeV),
+    binomial errors (timing_ratio)."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(2, 3, figsize=(30, 14), sharex=True, sharey="row",
+                             gridspec_kw={"wspace": 0.05, "hspace": 0.1, "height_ratios": (2, 1)})
+    start = min(fk.calib_start.values())
+    pts = []
+    for (lo, hi), ax, axq in zip(CENT20, axes[0], axes[1]):
+        for k, r in enumerate(RADII):
+            d = timing_ratio(fk, r, lo, hi, "calib", False)
+            edges = d["edges"]
+            x, hw = 0.5 * (edges[1:] + edges[:-1]), 0.5 * np.diff(edges)
+            rlab = rf"$R = {RADII[r]['r']:g}$"
+            for m, sel in enumerate(SELS):
+                ok = d[f"ok_{sel}"]
+                v, ve = d[f"ratio_{sel}"], d[f"ratio_err_{sel}"]
+                ax.errorbar(x[ok] + (2 * k + m - 1.5) * 0.2, v[ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0), yerr=ve[ok],
+                            fmt=R_MARKER[r], color=R_COLOR[r], mfc="white" if sel == "all" else R_COLOR[r], mew=2,
+                            markersize=8, elinewidth=1.6, capsize=0,
+                            label=f"{rlab}, {'all (no timing cut)' if sel == 'all' else 'in time'}")
+                pts.append((edges[1:][ok], v[ok]))
+            ok = d["ok"]
+            axq.errorbar(x[ok] + (k - 0.5) * 0.3, d["q"][ok], xerr=np.where(hw[ok] > 0.5, hw[ok], 0),
+                         yerr=d["q_err"][ok], fmt=R_MARKER[r], color=R_COLOR[r], markersize=8, elinewidth=1.6, capsize=0)
+        axq.axhline(1, color="0.4", linestyle="--", linewidth=1.5)
+        ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
+        axq.set_xlabel(f"Jet {CALIB_PT}", fontsize=24)
+        for a in (ax, axq):
+            a.tick_params(labelsize=22)
+        axq.tick_params(axis="x", pad=12)                     # the x labels clear of the lowest ratio label
+    ratio_axes(axes[0, 0], False, pts, start)
+    x0, x1 = axes[0, 0].get_xlim()
+    if x0 % 5 == 0:                                            # both ends on a tick: the labels of adjacent panels touch
+        axes[0, 0].set_xlim(x0, x1 - 1e-3)
+    axes[1, 0].set_ylim(*TCUT_YLIM[False])
+    axes[0, 0].set_ylabel(RATIO_LAB[False], fontsize=24)
+    axes[1, 0].set_ylabel("In time / all", fontsize=24)
+    info(axes[0, 2], [f"Timing cut: {RATIO_TITLE[False][0].lower()}{RATIO_TITLE[False][1:]}", "Random cones and anti-kt jets",
+                      *STATUS_LINES, *CALIB_LINES[1:], *bins_lines("calib"),
+                      r"$N_{\mathrm{ind}} = 2\pi \cdot 2\eta_{\mathrm{max}}\,/\,\pi R^{2}$", *ERR_LINES,
+                      "Lower: in time / all =", "(cones kept / cones) / (jets kept / jets),", "binomial errors"],
+         x=1.04, y=1.0, fs=21)
+    axes[1, 2].legend(*axes[0, 2].get_legend_handles_labels(), loc="lower left", bbox_to_anchor=(1.03, -0.02),
+                      fontsize=21, frameon=False, handletextpad=0.3, labelspacing=0.3)
+    add_header(axes[0, 2], c.runs, None, c.lumi, fontsize=TIME_HEADER_FS)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.08, top=0.95)
+    c.save(fig, "fakes/F8_timing_ratio_calib_radii.png", adjust=False)
+
+
 def write_timing_csv(c):
     """csv/cone_jet_ratio_timing.csv: the F6 / F7 numbers per radius, pT type, cone type, 20% class and ratio bin."""
     fk, out = c.fk, c.out / "csv"
@@ -2353,6 +2407,7 @@ def main():
     plot_r1(c)
     for mirror in (False, True):
         plot_ratio_radii(c, mirror)
+    plot_ratio_radii_timing(c)
     for r in RADII:
         plot_c1(c, r)
         plot_c1(c, r, unsub=True)
