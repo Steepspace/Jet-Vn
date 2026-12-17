@@ -150,6 +150,11 @@ CONE_SEL = "tw"                                            # cones vs the jets: 
 SEL_SUFFIX = {"all": "", "tw": "_tw"}
 SEL_LABEL = {"all": "All jets (no timing cut)", "tw": "In-time jets"}
 SEL_LINE = {"all": "All cones and jets (no timing cut)", "tw": "In-time cones and jets"}[CONE_SEL]
+CONE_SEL_LINE = {"all": "All cones (no timing cut)", "tw": "In-time cones"}[CONE_SEL]      # cones vs jets, cones only
+ALL_CONES_LINE = "All cones (no timing cut)"                 # the cone-only plots (C1-C5, R1, M1, E1-E3)
+JET_SEL_LINE = {"all": "All anti-kt jets (no timing cut)", "tw": "In-time anti-kt jets"}[JET_SEL]
+CONE_LEG = {"all": ("Random cones", "Mirrored negative side"),
+            "tw": ("In-time random cones", "In-time mirrored negative side")}[CONE_SEL]   # S1, S2 legends
 RAW_MAX = 40                                               # upper end of the raw pT axis of F0 [GeV]
 CALIB_MAX = 60                                             # upper end of the calibrated pT axis of S2 / CSV [GeV]
 RATIO_CALIB_MAX = 50                                       # ... of the calibrated ratio plots (F1, F2, F4, F5)
@@ -581,7 +586,7 @@ def plot_c1(c, r, unsub=False):
     extra = []
     if unsub and e0[0] >= 0:                                                          # old axis: negative cones not drawn
         extra = [f"Below {e0[0]:g} GeV (not drawn; in the", "normalization, not in the mean and RMS):", *below]
-    info(ax, [f"Random cones, R = {RADII[r]['r']:g}", *sub, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+    info(ax, [f"Random cones, R = {RADII[r]['r']:g}", *sub, ALL_CONES_LINE, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
               EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
               "Dotted: Gaussian with the same", "mean and RMS", *extra], x=1.03, y=1.0, fs=19)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, 0.0), fontsize=18, frameon=False, handlelength=1.5)
@@ -614,7 +619,7 @@ def plot_c2(c):
         a.set_xlabel("Centrality [%]")
     axl.set_ylim(-0.25, 1.35 * max(t[0] for t in top.values()))
     axr.set_ylim(0, 1.12 * max(t[1] for t in top.values()))
-    info(axl, ["Random cones: subtracted pT", SUB_LINE, EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure, $|v_{2}^{\mathrm{calo}}| < 0.48$",
+    info(axl, ["Random cones: subtracted pT", ALL_CONES_LINE, SUB_LINE, EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure, $|v_{2}^{\mathrm{calo}}| < 0.48$",
                "Per 1% centrality bin"], fs=18, x=0.97, ha="right")
     axl.legend(loc="lower left", fontsize=18, frameon=False, ncol=2, bbox_to_anchor=(0.0, 0.12), columnspacing=1.0)
     info(axr, ["Subtracted UE in the cone", "Per 1% centrality bin"], fs=18, x=0.97, ha="right")
@@ -648,7 +653,7 @@ def plot_c3(c, r):
     n_in = fk.cones(r, 0, N_CENT).sum()
     n_cut = t[f"etacut_{r}"].sum()
     n_out = t[f"outrange_{r}"].sum()
-    info(axr, [f"Random cones, R = {R:g}",
+    info(axr, [f"Random cones, R = {R:g}", ALL_CONES_LINE,
                rf"$|\eta| < {em:g}$ (dashed): {fmt_n(n_in)} kept, {100 * n_cut / (n_in + n_cut):.2f}% cut",
                f"Outside the vertex range: {n_out:.0f}",
                rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {R:g}^{{2}}) = {fk.n_ind(r):.1f}$ per event"],
@@ -731,7 +736,7 @@ def plot_c4(c, r):
         axes[row, 0].set_ylabel(f"{SUB_LABEL[unsub].split(' UE')[0]} UE sub.\nProbability per unit", fontsize=28)
     axes[0, 0].set_xlim(0, 5 * np.ceil(xmax / 5))
     axes[0, 0].set_ylim(1e-10, 3)
-    info(axes[0, 2], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+    info(axes[0, 2], [f"Random cones, R = {RADII[r]['r']:g}", ALL_CONES_LINE, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
                       "Top: with UE subtraction", "(iterative, flow modulation)", "Bottom: without UE subtraction",
                       EVENT_LINES[0], r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
                       r"Cone $p_{T}$ mirrored about its mean $\mu$", "Normalized to all cones of the class"],
@@ -769,7 +774,7 @@ def plot_c5(c, r):
     axes[0].set_xlim(0, 5 * np.ceil(xmax / 5))
     axes[0].set_ylim(10 ** np.floor(np.log10(y.min())), 10 ** np.ceil(np.log10(y.max())))
     axes[0].set_ylabel(r"$P(\mu + d)\ /\ P(\mu - d)$", fontsize=24)
-    info(axes[2], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+    info(axes[2], [f"Random cones, R = {RADII[r]['r']:g}", ALL_CONES_LINE, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
                    "Right over left side of the cone", r"$p_{T}$ about its mean $\mu$", EVENT_LINES[0],
                    r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
                    f"Bins of {D_STEP:g} RMS; Poisson errors;", "bins with < 10 cones on a side", "not drawn"],
@@ -1125,8 +1130,8 @@ def plot_s1(c, r):
     vmax = 0.0
     for (lo, hi), ax in zip(CENT20, axes.flat):
         sc = fk.n_ind(r)                                            # one cone per event: cones x N_ind
-        for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
-                                 (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
+        for mirror, col, lab in ((False, CONE_COLOR, f"{CONE_LEG[0]}\n(UE fluctuations + real jets)"),
+                                 (True, MIRROR_COLOR, f"{CONE_LEG[1]}\n(UE fluctuations only)")):
             cn = fk.cone_counts(r, lo, hi, mirror)[1:-1].reshape(-1, k).sum(1)
             y = np.where(cn > 0, cn * sc / w, np.nan)
             ax.stairs(y, e, color=col, linewidth=2, label=lab)
@@ -1345,7 +1350,7 @@ def plot_m1(c, r):
     cb.set_label(r"$P(p_{T}^{\mathrm{calib}}\ \mathrm{bin}\ |\ \mathrm{raw}\ p_{T}\ \mathrm{bin})$", fontsize=24)
     cb.ax.tick_params(labelsize=20)
     info(fig, [f"Raw to calibrated cone pT, R = {RADII[r]['r']:g}", rf"Cones in $|\eta| < {RADII[r]['eta_max']:g}$, 0-60%",
-               *STATUS_LINES, "Each cone calibrated as a jet of", r"its raw $p_{T}$ at its $\eta$ and the vertex",
+               ALL_CONES_LINE, *STATUS_LINES, "Each cone calibrated as a jet of", r"its raw $p_{T}$ at its $\eta$ and the vertex",
                r"(jet energy scale: 4 $\eta$ bins)", "Each raw bin normalized to 1", "Dotted: raw = calibrated",
                rf"Raw $p_{{T}} < {fk.complete[r]:g}$ GeV not drawn", r"(some cones below 10 GeV calibrated)"],
          x=0.66, y=0.93, fs=21)
@@ -1363,8 +1368,8 @@ def plot_s2(c, r):
     xr = (fk.calib_start[r], CALIB_MAX)
     vmax = 0.0
     for (lo, hi), ax in zip(CENT20, axes.flat):
-        for mirror, col, lab in ((False, CONE_COLOR, "Random cones\n(UE fluctuations + real jets)"),
-                                 (True, MIRROR_COLOR, "Mirrored negative side\n(UE fluctuations only)")):
+        for mirror, col, lab in ((False, CONE_COLOR, f"{CONE_LEG[0]}\n(UE fluctuations + real jets)"),
+                                 (True, MIRROR_COLOR, f"{CONE_LEG[1]}\n(UE fluctuations only)")):
             e, cn = fk.cal_1gev(fk.cones_calib(r, lo, hi, mirror))
             y = np.where(cn > 0, cn * fk.n_ind(r) / np.diff(e), np.nan)
             ax.stairs(y, e, color=col, linewidth=2, label=lab)
@@ -1386,7 +1391,7 @@ def plot_s2(c, r):
     info(axes[2], [f"Random cones and anti-kt jets, R = {RADII[r]['r']:g}", rf"Cones and jets in $|\eta| < {em:g}$",
                    *STATUS_LINES, r"Cones $\times\ N_{\mathrm{ind}}$ (one cone per event)",
                    rf"$N_{{\mathrm{{ind}}}} = 2\pi \cdot 2 \cdot {em:g}\,/\,(\pi \cdot {RADII[r]['r']:g}^{{2}}) = {fk.n_ind(r):.1f}$",
-                   *CALIB_LINES[1:]], x=1.04, y=1.0, fs=21)
+                   *CALIB_LINES], x=1.04, y=1.0, fs=21)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=21, frameon=False, handlelength=1.8,
                    labelspacing=0.3)
     axes[0].set_ylabel("Jets (or cones) per GeV")
@@ -1655,7 +1660,7 @@ def plot_r1(c):
     axes[0].set_ylabel("Mean subtracted cone $p_{T}$ [GeV]")
     axes[1].set_ylabel("RMS [GeV]")
     axes[1].set_xlabel("Run index (run order)")
-    info(axes[0], ["Random cones per run", "Iterative UE subtraction", "with flow modulation", EVENT_LINES[0],
+    info(axes[0], ["Random cones per run", ALL_CONES_LINE, "Iterative UE subtraction", "with flow modulation", EVENT_LINES[0],
                    r"Calibrated sEPD $Q$, no flow failure",
                    r"$|v_{2}^{\mathrm{calo}}| < 0.48$"], x=1.02, y=1.0, fs=18)
     axes[1].legend(*axes[0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=18,
@@ -1969,7 +1974,7 @@ def plot_e1(c, ep, r):
         ax.tick_params(labelsize=20)
         ax.text(0.97, 0.95, title, transform=ax.transAxes, ha="right", va="top", fontsize=24, fontweight="bold")
         ax.legend(loc="upper right", bbox_to_anchor=(1.0, 0.88), fontsize=19, frameon=False)
-    info(axes[0], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
+    info(axes[0], [f"Random cones, R = {RADII[r]['r']:g}", ALL_CONES_LINE, rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$",
                    r"$\Psi_{2}$ of the sEPD North+South", "(measured plane, no resolution correction)",
                    r"Fit: $\langle p_{T} \rangle = c + 2a\cos 2\Delta\phi$"], fs=19)
     c.header(axes[1], r)
@@ -2008,7 +2013,7 @@ def plot_e2(c, ep):
     for ax in axes:
         lo_, hi_ = ax.get_ylim()
         ax.set_ylim(min(lo_, 0), hi_ + 0.55 * (hi_ - min(lo_, 0)))
-    info(axes[0], ["UE modulation in random cones", r"$\langle p_{T}^{\mathrm{cone}} \rangle = c + 2a\cos 2(\phi - \Psi_{2})$",
+    info(axes[0], ["UE modulation in random cones", ALL_CONES_LINE, r"$\langle p_{T}^{\mathrm{cone}} \rangle = c + 2a\cos 2(\phi - \Psi_{2})$",
                    RES_LINE, r"($R$ from $\langle\cos 2(\Psi_{S} - \Psi_{N})\rangle$, $\chi$ method)",
                    "5% bins (cone-weighted 1% fits)"], fs=19)
     axes[1].legend(loc="upper right", fontsize=17, frameon=False, ncol=2, columnspacing=0.8, handletextpad=0.2)
@@ -2044,7 +2049,7 @@ def plot_e3(c, ep):
     ax.set_ylabel(r"Resolution $\langle\cos 2(\Psi_{2} - \Psi_{RP})\rangle$", fontsize=24)
     ax.tick_params(labelsize=20)
     info(ax, ["sEPD event-plane resolution", "Lines: from the South-North correlation",
-              r"Points: unsubtracted cones, $a_{\mathrm{pl}} / \sqrt{a_{S} a_{N} / \langle\cos\rangle}$",
+              r"Points: all unsubtracted cones, $a_{\mathrm{pl}} / \sqrt{a_{S} a_{N} / \langle\cos\rangle}$",
               "(same UE modulation in each plane)", "Event QA: all calibrated events per 5%"], x=1.03, y=1.0, fs=20)
     ax.legend(loc="lower left", bbox_to_anchor=(1.02, -0.02), fontsize=19, frameon=False)
     c.header(ax)
@@ -2064,8 +2069,8 @@ def plot_e4(c, ep, r):
         a_sub = ep.a_true("sub", r, "NS", lo, hi, w=wj)[0]
         sel = (tl["x"] >= TAIL_RAW[0]) & (tl["x"] <= TAIL_RAW[1])
         x = tl["x"]
-        for key, col, lab, off in (("pos", CONE_COLOR, "Cones (UE fluctuations + real jets)", -0.15),
-                                   ("mir", MIRROR_COLOR, "Mirrored negative side (UE only)", 0.15)):
+        for key, col, lab, off in (("pos", CONE_COLOR, f"{CONE_LEG[0]} (UE fluctuations + real jets)", -0.15),
+                                   ("mir", MIRROR_COLOR, f"{CONE_LEG[1]} (UE only)", 0.15)):
             v, ve = tl[key][:, 0] / R, tl[key][:, 1] / R
             ok = sel & np.isfinite(v)
             ax.errorbar(x[ok] + off, v[ok], yerr=ve[ok], fmt="o", color=col, markersize=8, elinewidth=1.5, label=lab)
@@ -2089,7 +2094,7 @@ def plot_e4(c, ep, r):
     axes[0].set_xlim(*TAIL_RAW)
     axes[0].set_ylabel(r"$v_{2}$ of the cone yield", fontsize=24)
     info(axes[2], [f"Random cones, R = {RADII[r]['r']:g}", rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$", SUB_LINE,
-                   r"Yield vs $\Delta\phi$ to $\Psi_{2}$ (sEPD North+South)", r"per 1 GeV bin: $A(1 + 2v_{2}\cos 2\Delta\phi)$",
+                   CONE_SEL_LINE, r"Yield vs $\Delta\phi$ to $\Psi_{2}$ (sEPD North+South)", r"per 1 GeV bin: $A(1 + 2v_{2}\cos 2\Delta\phi)$",
                    RES_LINE, "Mirrored: cone $p_{T} \\leq -x$ at $+x$", f"Bins with < {TAIL_MIN} cones not drawn"],
          x=1.04, y=1.0, fs=20)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
@@ -2159,7 +2164,7 @@ def plot_e6(c, rows):
     axes[0].set_ylim(y.min() - 0.05, max(y.max(), 0) + 0.05)
     axes[0].set_xlim(V2_WINDOWS[0][0], V2_WINDOWS[-1][1])
     axes[0].set_ylabel(r"$v_{2}$(with flow subtraction) $-$ $v_{2}$(without)", fontsize=24)
-    info(axes[2], ["Flow vs no-flow UE subtraction", f"Anti-kt jets, {SEL_LABEL[JET_SEL].lower()}", r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
+    info(axes[2], ["Flow vs no-flow UE subtraction", JET_SEL_LINE, r"Measured: $v_{2}\{\mathrm{SP}\}$ difference",
                    "Line: energy-scale shift only,", "slope n of the flow-subtracted jets", *STATUS_LINES[2:]],
          x=1.04, y=1.0, fs=20)
     axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=19, frameon=False)
