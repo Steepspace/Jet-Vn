@@ -380,13 +380,15 @@ class Fakes:
         return 4 * RADII[r]["eta_max"] / RADII[r]["r"] ** 2
 
     def cone_stats(self, r, lo, hi):
+        """Cone moments of the centrality bins lo:hi; NaN for a range without cones (the 0 bin is always empty: the
+        tree centrality c is the upper edge of its 1 % bin, 1 = 0-1 %, while the axis is centred on 0 ... 59)."""
         c = self.cones(r, lo, hi)[1:-1]
         x = self.centers[1:-1]
         n = c.sum()
-        m = (c * x).sum() / n
-        rms = np.sqrt((c * (x - m) ** 2).sum() / n)
+        m = (c * x).sum() / n if n > 0 else np.nan
+        rms = np.sqrt((c * (x - m) ** 2).sum() / n) if n > 0 else np.nan
         sw, sw2, nb = self.t[f"bkg_{r}"][:, lo:hi].sum(1)
-        return {"cones": self.cones(r, lo, hi).sum(), "mean": m, "rms": rms, "bkg": sw / nb,
+        return {"cones": self.cones(r, lo, hi).sum(), "mean": m, "rms": rms, "bkg": sw / nb if nb > 0 else np.nan,
                 "n_ind": self.n_ind(r), "events": self.events(lo, hi)}
 
     def mirror(self, c):
@@ -577,9 +579,9 @@ def plot_c1(c, r, unsub=False):
         x = np.linspace(-30, 100, 1300)
         ax.plot(x, np.exp(-0.5 * ((x - mean) / rms) ** 2) / (np.sqrt(2 * np.pi) * rms), color=COL20[i],
                 linestyle=":", linewidth=1.8)
+    ax.set_ylim(1e-10, 3)                                      # before the log scale: the Gaussians reach 0
     ax.set_yscale("log")
     ax.set_xlim(*((max(e0[0], -20), 80) if unsub else (-20, 45)))
-    ax.set_ylim(1e-10, 3)
     ax.set_xlabel(r"Cone $p_{T}$ (no UE subtraction, no JES) [GeV]" if unsub else f"Cone {RAW_PT}")
     ax.set_ylabel("Probability per GeV")
     sub = ["No UE subtraction", "(the towers before the subtraction)"] if unsub else [SUB_LINE]
@@ -1909,6 +1911,7 @@ class EPMod:
             nx, npp, below, mean_raw, n_mean = self.n_over_x(r, ic, w_lo, w_hi)
             f = Fakes.n_ind(r) * cn[sel].sum() / j[sel].sum()
             v_fake = num[sel].sum() / den[sel].sum() if den[sel].sum() > 0 else np.nan
+            mapped = den[sel].sum() / den_all[sel].sum() if den_all[sel].sum() > 0 else np.nan   # no mirrored cones: NaN
             v_shift = a_sub * nx
             v_width = 0.5 * beta * V0 * npp
             it = v2meas.get(("iter", r, lo, w_lo), (np.nan, np.nan))
@@ -1918,7 +1921,7 @@ class EPMod:
                          "var0": V0, "beta_true": beta, "beta_true_err": beta_e, "var0_left": V0l, "beta_true_left": betal,
                          "mean_raw_pt": mean_raw, "n_at_mean_raw": n_mean, "n_over_x": nx, "npp_over_n": npp,
                          "share_below_complete": below,
-                         "f_mirror": f, "v2_fake_mirror": v_fake, "fake_mapped_with_v2": den[sel].sum() / den_all[sel].sum(),
+                         "f_mirror": f, "v2_fake_mirror": v_fake, "fake_mapped_with_v2": mapped,
                          "term_shift": v_shift, "term_width": v_width, "term_width_left": 0.5 * betal * V0l * npp,
                          "v2_pred": v_shift + v_width, "v2_iter": it[0], "v2_iter_err": it[1],
                          "v2_noflow": nf[0], "v2_noflow_err": nf[1], "v2_noflow_pred_shift": a_uns * nx,
