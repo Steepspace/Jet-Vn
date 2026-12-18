@@ -63,6 +63,8 @@ Outputs, under --output-dir:
                                     timing cut) and of the in-time ones per 20% class (top), and in time / all (bottom)
                                     = (cones kept / cones) / (jets kept / jets), binomial errors (subsets)
   fakes/F7_timing_mirror_ratio_<raw|calib>_<r>.png F6 for the mirrored cones
+  fakes/F9_cone_jet_ratio_raw_radii_all.png  F0 with both radii (as F2) for all cones and jets (no timing cut);
+                                    --raw-ratio-only writes only this (works for one run, e.g. --runs 68144)
   fakes/F8_timing_ratio_calib_radii.png F2 with all (open) and in-time (filled) cones and jets, both radii; lower
                                     panels in time / all per radius
   csv/cone_jet_ratio_timing.csv     the F6 / F7 numbers per radius, pT type, cone type, 20% class and ratio bin
@@ -1216,6 +1218,7 @@ def plot_spectra_timing(c, r, kind):
     axes[0, 0].set_xlim(x0, x1)
     axes[0, 0].xaxis.set_major_locator(matplotlib.ticker.FixedLocator(
         [x0, *np.arange(step * (np.floor(x0 / step) + 1), x1 - 1e-6, step)]))
+    axes[0, 0].xaxis.set_minor_locator(matplotlib.ticker.MultipleLocator(step / 5))   # not from the start tick's gap
     log_spectra_axis(axes[0, 0], vmax)
     axes[1, 0].set_ylim(*SPEC_TCUT_YLIM)
     axes[0, 0].set_ylabel("Jets (or cones) per GeV", fontsize=24)
@@ -1386,6 +1389,7 @@ def plot_s2(c, r):
     axes[0].set_xlim(xr[0], xr[1] - 1e-3)                    # no label at the right edge (touches the next panel's)
     axes[0].xaxis.set_major_locator(matplotlib.ticker.FixedLocator(   # a label at the start, then every 10 GeV
         [xr[0], *np.arange(10 * (np.floor(xr[0] / 10) + 1), xr[1] - 1e-6, 10)]))
+    axes[0].xaxis.set_minor_locator(matplotlib.ticker.MultipleLocator(2))   # not from the start tick's gap
     log_spectra_axis(axes[0], vmax)
     for ax in axes:
         ax.tick_params(axis="x", pad=12)                     # the x labels clear of the 10^0 label
@@ -1464,6 +1468,45 @@ def plot_ratio_radii(c, mirror=False):
     fig.subplots_adjust(left=0.05, right=0.74, bottom=0.12, top=0.93)
     name = "F5_mirror_jet_ratio_calib_radii" if mirror else "F2_cone_jet_ratio_calib_radii"
     c.save(fig, f"fakes/{name}.png", adjust=False)
+
+
+def plot_ratio_radii_raw(c, sel="all"):
+    """F9: F2 at raw pT (F0 with both radii): cones x N_ind / jets per 20% class, one panel each, R = 0.2 and 0.3
+    overlaid (offset -0.15 / +0.15 GeV), raw ratio bins (RATIO_BINS["raw"]) from each radius's raw completeness edge;
+    cones and jets of sel (default all: no timing cut on either)."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    fig, axes = plt.subplots(1, 3, figsize=(30, 10), sharex=True, sharey=True, gridspec_kw={"wspace": 0.05})
+    start = min(fk.complete.values())
+    pts = []
+    for (lo, hi), ax in zip(CENT20, axes):
+        for k, r in enumerate(RADII):
+            e, cn, j = fk.counts_sel(r, lo, hi, "raw", False, sel)
+            edges = ratio_edges("raw", fk.complete[r], RAW_MAX)
+            pts.append(draw_ratio(ax, r, e, cn, cn, j, j, edges, (k - 0.5) * 0.3, color=R_COLOR[r], fmt=R_MARKER[r],
+                                  markersize=8, label=rf"$R = {RADII[r]['r']:g}$, $|\eta| < {RADII[r]['eta_max']:g}$"))
+        ax.text(0.96, 0.95, f"{lo}-{hi}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
+        ax.set_xlabel(RAW_PT, fontsize=24)
+        ax.tick_params(labelsize=22)
+        ax.tick_params(axis="x", pad=12)                     # the x labels clear of the 0 of the y axis
+    ratio_axes(axes[0], False, pts, start)
+    x0, x1 = axes[0].get_xlim()
+    axes[0].set_xlim(x0, x1 - 1e-3)                          # no label at the right edge (touches the next panel's)
+    axes[0].xaxis.set_major_locator(matplotlib.ticker.FixedLocator(   # a label at the start, then every 5 GeV
+        [x0, *np.arange(5 * (np.floor(x0 / 5) + 1), x1 - 1e-6, 5)]))
+    axes[0].xaxis.set_minor_locator(matplotlib.ticker.MultipleLocator(1))   # not from the start tick's gap
+    axes[0].set_ylabel(RATIO_LAB[False], fontsize=24)
+    sel_line = {"all": "All cones and jets (no timing cut)", "tw": "In-time cones and jets"}[sel]
+    info(axes[2], [RATIO_TITLE[False], "Random cones and anti-kt jets", *STATUS_LINES, sel_line, *bins_lines("raw"),
+                   r"$N_{\mathrm{ind}} = 2\pi \cdot 2\eta_{\mathrm{max}}\,/\,\pi R^{2}$",
+                   r"Each radius from the raw $p_{T}$ where", "its jet sample is complete: " + ", ".join(
+                       f"{fk.complete[r]:g}" for r in RADII) + " GeV", *ERR_LINES],
+         x=1.04, y=1.0, fs=21)
+    axes[2].legend(loc="lower left", bbox_to_anchor=(1.03, -0.02), fontsize=21, frameon=False, handletextpad=0.3,
+                   labelspacing=0.3)
+    add_header(axes[2], c.runs, None, c.lumi, fontsize=TIME_HEADER_FS)
+    fig.subplots_adjust(left=0.05, right=0.74, bottom=0.12, top=0.93)
+    c.save(fig, f"fakes/F9_cone_jet_ratio_raw_radii_{sel}.png", adjust=False)
 
 
 # Timing cut: all vs in time
@@ -2345,6 +2388,8 @@ def main():
     parser.add_argument("--timing-window-file", type=Path, default=Path(__file__).resolve().parents[3] / "files/calib/timing_window_dijet_iter.csv",
                         help="Timing window CSV of Jet-RCone, for T5-T7 (default: %(default)s)")
     parser.add_argument("--time-only", action="store_true", help="Only the time vs pT plots of the jets and cones (T1-T7)")
+    parser.add_argument("--raw-ratio-only", action="store_true",
+                        help="Only F9, the raw cone/jet ratio of both radii with all cones and jets (works for one run)")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("/sphenix/user/anarde/sEPD-Study/plots/Jet-Ana/jet_rcone"),
                         help="Output directory (default: %(default)s)")
     parser.add_argument("--runs", nargs="*", type=int, help="Specific run number(s) (default: all runs in the list)")
@@ -2382,12 +2427,18 @@ def main():
             print(f"Saved the input cache {cache_path}")
     timer("inputs")
 
-    if not args.time_only and CONE_SEL == "tw" and "ccal_tw_r02" not in inputs["tot"]:
+    if not (args.time_only or args.raw_ratio_only) and CONE_SEL == "tw" and "ccal_tw_r02" not in inputs["tot"]:
         sys.exit("The inputs have no in-time calibrated cones (h2ConeSubCalibPtCent_r0X_tw: Jet-RCone from 12-16-26 with "
                  "the timing files and trees with the cone time); rerun Jet-RCone, or use --time-only")
     fk = Fakes(inputs)
     c = Ctx(fk, inputs, None, args.output_dir, args.save_pdf)
     c.window = read_window(args.timing_window_file)
+    if args.raw_ratio_only:
+        lumi = inputs["per_run"]["lumi"]
+        c.lumi = float(np.nansum(lumi)) if np.isfinite(lumi).any() and np.nansum(lumi) > 0 else None
+        plot_ratio_radii_raw(c)
+        timer("raw ratio plot")
+        return
     if args.time_only:
         lumi = inputs["per_run"]["lumi"]
         c.lumi = float(np.nansum(lumi)) if np.isfinite(lumi).any() and np.nansum(lumi) > 0 else None
@@ -2416,6 +2467,7 @@ def main():
     for mirror in (False, True):
         plot_ratio_radii(c, mirror)
     plot_ratio_radii_timing(c)
+    plot_ratio_radii_raw(c)
     for r in RADII:
         plot_c1(c, r)
         plot_c1(c, r, unsub=True)
