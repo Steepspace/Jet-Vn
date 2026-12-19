@@ -46,6 +46,10 @@ Outputs, under --output-dir:
   cones/C4_cone_mirror_mean_<r>.png cone pT mirrored about its mean: right and left side vs |pT - mean| / RMS per
                                     20% class, with (top) and without (bottom) the UE subtraction, unit Gaussian
   cones/C5_cone_mirror_ratio_<r>.png right / left side of C4 per 20% class, with and without the subtraction
+  cones/C6_cone_sub_unsub_<r>.png   subtracted and unsubtracted cone pT, each shifted by its own peak, in single 1%
+                                    centrality bins (C6_BINS), with subtracted / unsubtracted below: does the UE
+                                    subtraction make the high-pT tail? Peak and sigma: Gaussian fit to the core (fit_core,
+                                    +-1 sigma, iterated); RMS of the whole distribution next to them
   csv/cone_mirror_mean.csv          the C4 / C5 numbers per radius, subtraction, 20% class and d bin
   spectra/S1_spectra_<r>.png        jets per GeV, the cones and the mirrored cones (x N_ind) vs raw pT, per 20% class
   fakes/F0_cone_jet_ratio_<r>.png   cones x N_ind / jets vs raw pT (1 GeV bins) per 20% class, Poisson errors
@@ -787,6 +791,106 @@ def plot_c5(c, r):
     c.header(axes[2], r)
     fig.subplots_adjust(left=0.06, right=0.76, bottom=0.11, top=0.93)
     c.save(fig, f"cones/C5_cone_mirror_ratio_{r}.png", adjust=False)
+
+
+C6_BINS = (1, 10, 30, 50)                                    # 1 % centrality bins (axis index) of C6
+C6_X = (-20, 30)                                            # pT - peak [GeV]
+C6_STEP = 1.0                                               # bin width after the shift [GeV]
+C6_RATIO_YLIM = (0, 2.5)
+
+
+C6_FIT_ITER = 5                                             # core fit: refits of the +-1 sigma window
+
+
+def fit_core(edges, counts):
+    """Gaussian fit to the core of a distribution (counts without flow bins): a parabola in ln N, weighted by the Poisson
+    error of ln N (1 / sqrt(N)), first over the 5 bins around the highest bin, then over the bins within +-1 sigma of
+    the fitted peak, refitted C6_FIT_ITER times. Returns (peak, sigma)."""
+    x = 0.5 * (edges[1:] + edges[:-1])
+    i = int(np.argmax(counts))
+    sel = np.zeros(len(counts), bool)
+    sel[max(i - 2, 0):i + 3] = True
+    for _ in range(C6_FIT_ITER + 1):
+        sel &= counts > 0
+        a, b, _ = np.polyfit(x[sel], np.log(counts[sel]), 2, w=np.sqrt(counts[sel]))
+        mu, sigma = -b / (2 * a), np.sqrt(-1 / (2 * a))
+        sel = np.abs(x - mu) < sigma
+    return mu, sigma
+
+
+def full_rms(edges, counts):
+    """RMS of a whole distribution (counts without flow bins), tails included."""
+    x = 0.5 * (edges[1:] + edges[:-1])
+    m = (counts * x).sum() / counts.sum()
+    return np.sqrt((counts * (x - m) ** 2).sum() / counts.sum())
+
+
+def shifted_counts(edges, counts, peak, grid):
+    """Counts (with flow bins) moved to pT - peak and redistributed onto grid (linear in the cumulative count)."""
+    cum = np.r_[0, np.cumsum(counts[1:-1])]
+    return np.diff(np.interp(grid, edges - peak, cum))
+
+
+def plot_c6(c, r):
+    """C6: subtracted and unsubtracted cone pT, each shifted by its own peak, in 1 % centrality bins (C6_BINS): does the
+    UE subtraction make the high-pT tail? Probability per GeV (each normalised to all cones of the bin) on top, subtracted
+    / unsubtracted below (Poisson errors, bins with >= 10 cones in both)."""
+    fk = c.fk
+    hep.style.use("ATLAS")
+    nb = len(C6_BINS)
+    fig, axes = plt.subplots(2, nb, figsize=(10 * nb, 14), sharex=True, sharey="row",
+                             gridspec_kw={"wspace": 0.05, "hspace": 0.1, "height_ratios": (2, 1)})
+    grid = np.arange(C6_X[0], C6_X[1] + C6_STEP / 2, C6_STEP)
+    x = 0.5 * (grid[1:] + grid[:-1])
+    ymin, ymax = np.inf, 0.0
+    for b, ax, axq in zip(C6_BINS, axes[0], axes[1]):
+        sets = {}
+        for key, cnt, e, col, lab in (("sub", fk.cones(r, b, b + 1), fk.edges, CONE_COLOR, "With UE subtraction"),
+                                      ("unsub", fk.t[f"unsub_{r}"][b:b + 1].sum(0), fk.unsub_edges, "black",
+                                       "Without UE subtraction")):
+            pk, sg = fit_core(e, cnt[1:-1])
+            n = shifted_counts(e, cnt, pk, grid)
+            y = n / cnt.sum() / C6_STEP
+            ax.stairs(np.where(n > 0, y, np.nan), grid, color=col, linewidth=2.5, label=lab)
+            sets[key] = (n, pk, sg, full_rms(e, cnt[1:-1]))
+            pos = y[n >= 10]
+            if len(pos):
+                ymin, ymax = min(ymin, pos.min()), max(ymax, pos.max())
+        ns, nu = sets["sub"][0], sets["unsub"][0]
+        q = div(ns / fk.cones(r, b, b + 1).sum(), nu / fk.t[f"unsub_{r}"][b:b + 1].sum())
+        qe = q * np.sqrt(div(1, ns) + div(1, nu))
+        ok = (ns >= 10) & (nu >= 10) & np.isfinite(q)
+        axq.errorbar(x[ok], q[ok], yerr=qe[ok], fmt="o", color=CONE_COLOR, markersize=6, elinewidth=1.5, capsize=0)
+        axq.axhline(1, color="0.4", linestyle="--", linewidth=1.5)
+        ax.text(0.96, 0.95, f"{b}-{b + 1}%", transform=ax.transAxes, ha="right", va="top", fontsize=26, fontweight="bold")
+        for k, (lab, col, yt) in {"sub": ("With", CONE_COLOR, 0.96), "unsub": ("Without", "black", 0.90)}.items():
+            ax.text(0.03, yt, rf"{lab}: peak {sets[k][1]:.2f}, $\sigma$ {sets[k][2]:.2f}, RMS {sets[k][3]:.2f} GeV",
+                    transform=ax.transAxes, ha="left", va="top", fontsize=17, color=col)   # in the extra top decade
+        ax.set_yscale("log")
+        axq.set_xlabel(r"Cone $p_{T}$ $-$ peak [GeV]", fontsize=24)
+        for a in (ax, axq):
+            a.tick_params(labelsize=22)
+        axq.tick_params(axis="x", pad=12)
+    axes[0, 0].set_xlim(C6_X[0], C6_X[1] - 1e-3)               # no label at the right edge (touches the next panel's)
+    axes[0, 0].set_ylim(10 ** np.floor(np.log10(ymin)), 10 ** (np.ceil(np.log10(ymax)) + 1))   # a decade for the text
+    axes[0, 0].yaxis.set_major_locator(matplotlib.ticker.LogLocator(base=10, numticks=20))
+    axes[0, 0].yaxis.set_minor_locator(matplotlib.ticker.LogLocator(base=10, subs=np.arange(2, 10), numticks=20))
+    axes[0, 0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    axes[1, 0].set_ylim(*C6_RATIO_YLIM)
+    axes[0, 0].set_ylabel("Probability per GeV", fontsize=24)
+    axes[1, 0].set_ylabel("Subtracted / unsubtracted", fontsize=22)
+    info(axes[0, -1], [f"Random cones, R = {RADII[r]['r']:g}", ALL_CONES_LINE,
+                       rf"$|\eta_{{\mathrm{{cone}}}}| < {RADII[r]['eta_max']:g}$", SUB_LINE, EVENT_LINES[0],
+                       r"Calibrated sEPD $Q$, no flow failure", r"$|v_{2}^{\mathrm{calo}}| < 0.48$",
+                       "Each in one 1% centrality bin,", "shifted so its peak is at 0,", "normalized to all cones of the bin",
+                       f"{C6_STEP:g} GeV bins", r"Peak, $\sigma$: Gaussian fit to the core", "RMS: whole distribution",
+                       "Lower: subtracted / unsubtracted,", "Poisson errors; bins with < 10", "cones not drawn"],
+         x=1.04, y=1.0, fs=21)
+    axes[1, -1].legend(*axes[0, -1].get_legend_handles_labels(), loc="lower left", bbox_to_anchor=(1.03, -0.02),
+                       fontsize=21, frameon=False, handlelength=2.0)
+    add_header(axes[0, -1], c.runs, RADII[r]["r"], c.lumi, fontsize=TIME_HEADER_FS)
+    fig.subplots_adjust(left=0.05, right=0.78, bottom=0.08, top=0.95)
+    c.save(fig, f"cones/C6_cone_sub_unsub_{r}.png", adjust=False)
 
 
 def write_mirror_csv(c):
@@ -2473,6 +2577,7 @@ def main():
         plot_c1(c, r, unsub=True)
         plot_c4(c, r)
         plot_c5(c, r)
+        plot_c6(c, r)
         plot_c3(c, r)
         plot_s1(c, r)
         for mirror in (False, True):
