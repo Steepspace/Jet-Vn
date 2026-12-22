@@ -196,7 +196,6 @@ void Fun4All_HIJING_JES(const std::string &flist_calo = "DST_CALO_CLUSTER_pythia
   Enable::HIJETS_TOWER_NOFLOW = false;
   Enable::HIJETS_TOWER_MULTSUB = false;
   Enable::HIJETS_TOWER_MULTSUB_NOFLOW = false;
-  Enable::HIJETS_TOWER_CALIB_EMFRAC = false;
   HIJetReco();
 
   // Global QA: MBD charge per side (from MinBiasParams), no event plane / sEPD

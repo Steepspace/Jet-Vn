@@ -139,7 +139,6 @@ void Fun4All_PP_JES(const std::string &flist_calo = "DST_CALO_CLUSTER_pythia8_Je
   Enable::HIJETS_TOWER_NOFLOW = false;
   Enable::HIJETS_TOWER_MULTSUB = false;
   Enable::HIJETS_TOWER_MULTSUB_NOFLOW = false;
-  Enable::HIJETS_TOWER_CALIB_EMFRAC = false;
   HIJetReco();
 
   // Jet Validation
