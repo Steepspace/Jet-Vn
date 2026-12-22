@@ -7,6 +7,7 @@
 #include <calobase/TowerInfoContainer.h>
 
 #include "JetUtils.h"
+#include "SummedTower.h"
 #include "geometry_constants.h"
 
 #include <array>
@@ -35,6 +36,9 @@ struct RandomCone {
   std::array<double, 3> t_calo{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
                                std::numeric_limits<double>::quiet_NaN()};
   std::array<double, 3> calo_energy{};
+
+  // Leading summed tower of the cone, as for the jets (index -1 and NaN if no tower is in the cone)
+  SummedTower lead_sum;
 
   // Tower level details per calorimeter
   std::vector<int> emcal_tower_index;
@@ -108,6 +112,7 @@ private:
   // Helper method to process a single calorimeter's towers
   void process_calorimeter(
       TowerInfoContainer *towers,
+      size_t calo,  // 0 = EMCal, 1 = IHCal, 2 = OHCal
       const TowerGeomArray &geom_map,
       double detector_radius,
       double cone_eta,
@@ -120,6 +125,7 @@ private:
       double &calo_energy,
       double &t_sum,
       double &t_e_sum,
+      SummedTowerMaker &summed_towers,
       std::vector<int> *tower_indices = nullptr,
       std::vector<double> *tower_energies = nullptr,
       std::vector<double> *tower_pts = nullptr) const;

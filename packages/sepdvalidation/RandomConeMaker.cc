@@ -128,23 +128,25 @@ RandomCone RandomConeMaker::generate(
   // Process all three calorimeters
   std::array<double, 3> t_sum{};
   std::array<double, 3> t_e_sum{};
-  process_calorimeter(cemc_retower, m_geom_cemc, m_r_cemc, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
-                      cone.calo_energy[0], t_sum[0], t_e_sum[0],
+  SummedTowerMaker summed_towers;
+  process_calorimeter(cemc_retower, 0, m_geom_cemc, m_r_cemc, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
+                      cone.calo_energy[0], t_sum[0], t_e_sum[0], summed_towers,
                       save_tower_info ? &cone.emcal_tower_index : nullptr,
                       save_tower_info ? &cone.emcal_tower_energy : nullptr,
                       save_tower_info ? &cone.emcal_tower_pt : nullptr);
-  process_calorimeter(hcalin, m_geom_hcalin, m_r_hcalin, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
-                      cone.calo_energy[1], t_sum[1], t_e_sum[1],
+  process_calorimeter(hcalin, 1, m_geom_hcalin, m_r_hcalin, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
+                      cone.calo_energy[1], t_sum[1], t_e_sum[1], summed_towers,
                       save_tower_info ? &cone.ihcal_tower_index : nullptr,
                       save_tower_info ? &cone.ihcal_tower_energy : nullptr,
                       save_tower_info ? &cone.ihcal_tower_pt : nullptr);
-  process_calorimeter(hcalout, m_geom_hcalout, m_r_hcalout, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
-                      cone.calo_energy[2], t_sum[2], t_e_sum[2],
+  process_calorimeter(hcalout, 2, m_geom_hcalout, m_r_hcalout, cone.eta, cone.phi, z_vrtx, cone.pt, cone.px, cone.py, cone.energy,
+                      cone.calo_energy[2], t_sum[2], t_e_sum[2], summed_towers,
                       save_tower_info ? &cone.ohcal_tower_index : nullptr,
                       save_tower_info ? &cone.ohcal_tower_energy : nullptr,
                       save_tower_info ? &cone.ohcal_tower_pt : nullptr);
 
   cone.pt_vec = std::hypot(cone.px, cone.py);
+  cone.lead_sum = summed_towers.leading();
 
   // cone time: energy-weighted over the towers above the timing threshold (NaN if none, as for the jets)
   double t_all = 0.0;
@@ -179,6 +181,7 @@ void RandomConeMaker::setRadius(double radius)
 
 void RandomConeMaker::process_calorimeter(
     TowerInfoContainer *towers,
+    size_t calo,
     const TowerGeomArray &geom_map,
     double detector_radius,
     double cone_eta,
@@ -191,6 +194,7 @@ void RandomConeMaker::process_calorimeter(
     double &calo_energy,
     double &t_sum,
     double &t_e_sum,
+    SummedTowerMaker &summed_towers,
     std::vector<int> *tower_indices,
     std::vector<double> *tower_energies,
     std::vector<double> *tower_pts) const
@@ -259,6 +263,7 @@ void RandomConeMaker::process_calorimeter(
       total_px += pt * std::cos(geom.phi);
       total_py += pt * std::sin(geom.phi);
       calo_energy += energy;
+      summed_towers.add(idx, calo, energy, pt);
 
       // timing: towers above the threshold with a finite time (17.6 ns per sample)
       if (energy > m_timing_e_threshold)
