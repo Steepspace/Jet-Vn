@@ -8,7 +8,7 @@ Outputs, under --output-dir (<r> = r02, r03):
                          centrality after them
   Q2_truth_windows.png   leading truth-jet pT (R = 0.4) of each weighted pT-hat sample, before (dashed) and in its window, and the
                          sum; below, the ratio of neighbouring samples before the windows, 1 where they can be joined
-  Q3_jet_pt_<r>.png      top: reco jet pT of the jets used in D7 to D10; bottom: truth pT of the matched jets in slices of reco pT
+  Q3_jet_pt_<r>.png      reco jet pT of the jets used in D7 to D10, one panel per centrality class
   Q4_matching.png        matching efficiency vs truth pT, and Delta R to the closest free reco jet before the matching cut
   Q5_lead_vs_jet_pt_<r>.png  leading summed tower pT vs jet pT, each jet pT bin normalized to 1, with the mean
 """
@@ -23,7 +23,7 @@ import uproot
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from matplotlib.colors import LogNorm
+from matplotlib.colors import LinearSegmentedColormap, LogNorm
 import mplhep as hep
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,11 +36,12 @@ MB_GEN_LIST = BASE / "f4a_bkgsub_mc/12-21-26-hijing-mb/test.list"
 OUTPUT_DIR = BASE / "plots/Jet-Ana/jet_lead_tower/qa"
 
 WINDOW_EDGES = {"real": (10, 21, 31), "pp": (12, 25, 31, 41)}    # GeV, lower edges of the truth windows, as run in Jet-JES
-SLICES = {(10, 15): "#1b9e77", (15, 20): "#d95f02", (20, 25): "#7570b3"}
 CENT_COLOR = dict(zip(CENT20, ("#b2182b", "#ef8a62", "#2166ac")))
 SAMPLE_COLOR = ("#1b9e77", "#d95f02", "#7570b3", "#e7298a")
 MATCH_FRAC = 0.75                                               # Delta R cut of Jet-JES, in units of R
 DR_PT_MIN = 20                                                  # GeV, truth jets of the Delta R panel
+# pale, so that the green, blue and red points of Q5 stand out
+PALE = LinearSegmentedColormap.from_list("pale", ("#fffdf5", "#fdeebb", "#f8d488", "#eebb66"))
 MIN_MEAN = 20                                                   # effective jets needed for a mean in Q5
 
 
@@ -209,44 +210,21 @@ def lead_vs_pt(sample, r, c):
 
 def plot_jet_pt(samples, r, out, pdf):
     hep.style.use("ATLAS")
-    fig, axes = plt.subplots(2, 3, figsize=(29, 16.5), sharey="row")
-    fig.subplots_adjust(left=0.055, right=0.79, top=0.95, bottom=0.07, wspace=0.05, hspace=0.20)
+    fig, axes = plt.subplots(1, 3, figsize=(29, 8.6), sharey=True)
+    fig.subplots_adjust(left=0.055, right=0.79, top=0.92, bottom=0.13, wspace=0.05)
     pt_edges = samples["real"].edges(f"h2LeadSumPt_{r}_iternf_matched_{samples['real'].tags[CENT20[0]][0]}")
-    for (top, low), c in zip(axes.T, CENT20):
+    for ax, c in zip(axes, CENT20):
         for key, sample in samples.items():
             spec = lead_vs_pt(sample, r, c).sum(2)[:, :50]      # to 60 GeV
-            steps(top, pt_edges[:51:2], rebin(spec, 2), spec[0].sum(), color=COLOR[key], label=MC_LABEL[key])
-        for win, color in SLICES.items():
-            for key, ls in (("real", "-"), ("pp", "--")):
-                name = f"h2LeadSumPtTruth_{r}_iternf_pt_{win[0]}_{win[1]}_{{tag}}"
-                spec = samples[key].cent_sum(name, c).sum(2)
-                edges = samples[key].edges(name.format(tag=samples[key].tags[c][0]))
-                y = spec[0] / spec[0].sum() / np.diff(edges)
-                if key == "real" or c == CENT20[0]:
-                    start = WINDOW_EDGES[key][0]
-                    print(f"Truth pT, {r}, {MC_LABEL[key]}, {c if key == 'real' else ''} reco {win[0]}-{win[1]} GeV: "
-                          f"{spec[0][:start // 2].sum() / spec[0].sum():.3f} of the matched jets below {start} GeV truth")
-                low.stairs(y, edges, color=color, lw=2.8, ls=ls, label=f"{win[0]}–{win[1]} GeV" if key == "real" else None)
-        for edge, ls in ((WINDOW_EDGES["real"][0], "-"), (WINDOW_EDGES["pp"][0], "--")):
-            low.axvline(edge, color="gray", lw=1.8, ls=ls)
-        top.set_yscale("log")
-        top.set_xlim(10, 60)
-        top.set_xticks(range(10, 60, 10))
-        top.set_ylim(1e-7, 2)
-        top.set_title(f"HIJING: {c[0]}–{c[1]}%", fontsize=FS + 3, pad=10)
-        style(top, r"Calib. reco jet $p_{T}$ [GeV]")
-        low.set_xlim(0, 40)
-        low.set_xticks(range(0, 40, 5))
-        style(low, r"Truth jet $p_{T}$ of the matched jets [GeV]")
-    axes[1][0].set_ylim(0, None)
-    axes[0][0].set_ylabel(r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}$ [GeV$^{-1}$]", fontsize=FS + 1)
-    axes[1][0].set_ylabel(r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}$ [GeV$^{-1}$]", fontsize=FS + 1)
-    info_column(fig, axes[0][0], 0.803, r, r"Calib. jet $p_{T} \geq 10$ GeV", FS)
-    fig.text(0.803, axes[1][0].get_position().y1, "Reco jet $p_{T}$ slice", ha="left", va="top", fontsize=FS, weight="bold")
-    fig.legend(*axes[1][0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(0.803, axes[1][0].get_position().y1 - 0.03), fontsize=FS - 1,
-               frameon=False, handlelength=1.2, borderpad=0, borderaxespad=0)
-    column(fig, 0.803, axes[1][0].get_position().y1 - 0.14, ("Solid: PYTHIA8 + HIJING", "Dashed: PYTHIA8 p+p", "", "Gray lines: lowest leading",
-                                                             r"truth-jet $p_{T}$ ($R = 0.4$)", "in the samples"))
+            steps(ax, pt_edges[:51:2], rebin(spec, 2), spec[0].sum(), color=COLOR[key], label=MC_LABEL[key])
+        ax.set_yscale("log")
+        ax.set_xlim(10, 60)
+        ax.set_xticks(range(10, 60, 10))
+        ax.set_ylim(1e-7, 2)
+        ax.set_title(f"HIJING: {c[0]}–{c[1]}%", fontsize=FS + 3, pad=10)
+        style(ax, r"Calib. reco jet $p_{T}$ [GeV]")
+    axes[0].set_ylabel(r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}$ [GeV$^{-1}$]", fontsize=FS + 1)
+    info_column(fig, axes[0], 0.803, r, r"Calib. jet $p_{T} \geq 10$ GeV", FS)
     save_fig(fig, out / f"Q3_jet_pt_{r}.png", pdf, dpi=130)
     plt.close(fig)
 
@@ -319,9 +297,9 @@ def plot_lead_vs_jet_pt(samples, r, out, pdf):
                     v = h2[0].reshape(30, -1, 5).sum(2)
                     norm = v.sum(1, keepdims=True)
                     v = np.divide(v, norm, out=np.zeros_like(v), where=norm > 0) / 0.5
-                    image = ax.pcolormesh(pt_edges, t_edges[::5], np.ma.masked_less_equal(v, 0).T, cmap="Greys", norm=LogNorm(1e-3, 1), rasterized=True)
+                    image = ax.pcolormesh(pt_edges, t_edges[::5], np.ma.masked_less_equal(v, 0).T, cmap=PALE, norm=LogNorm(1e-3, 1), rasterized=True)
                 mean, err = mean_of(h2, t)
-                ax.errorbar(x, mean, err, fmt=MC_MARKER[s], ms=8, color=COLOR[s], label=MC_LABEL[s], zorder=5)
+                ax.errorbar(x, mean, err, fmt=MC_MARKER[s], ms=10, color=COLOR[s], mec="white", mew=0.8, label=MC_LABEL[s], zorder=5)
             ax.set_xlim(10, 40)
             ax.set_ylim(0, 20)
             ax.set_yticks(range(0, 20, 5))
@@ -339,7 +317,7 @@ def plot_lead_vs_jet_pt(samples, r, out, pdf):
     bar.set_label(r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}^{\mathrm{tower}}$ per jet $p_{T}$ bin [GeV$^{-1}$]", fontsize=FS)
     bar.ax.tick_params(labelsize=FS - 3)
     # legend entries of the three samples: the fake one is only in the lower row
-    axes[0][0].errorbar([], [], [], fmt=MC_MARKER["fake"], ms=8, color=COLOR["fake"], label=MC_LABEL["fake"])
+    axes[0][0].errorbar([], [], [], fmt=MC_MARKER["fake"], ms=10, color=COLOR["fake"], mec="white", mew=0.8, label=MC_LABEL["fake"])
     info_column(fig, axes[0][0], 0.818, r, "Points: mean", FS)
     save_fig(fig, out / f"Q5_lead_vs_jet_pt_{r}.png", pdf, dpi=130)
     plt.close(fig)
