@@ -54,7 +54,7 @@
 //               is given (not "none").
 //  MB      (3): minimum-bias HIJING trees without truth jets (Fun4All_HIJING_JES with flist_truth_jet "none"): the
 //               NOFLOW selection, but no truth branches, no window and no matching. Only the event hists, hCentrality,
-//               h2RecoEta and the OHCal fraction templates (match state "incl") are filled.
+//               h2RecoEta, the OHCal fraction templates and the leading-tower hists (match state "incl") are filled.
 // Trees made with do_flow = 0 store the no-flow iterative jets under "iter": the PP, NOFLOW and MB modes read those
 // branches and name their histograms "iternf", as the OVERLAY mode does for the no-flow jets.
 // Matching checks:
@@ -78,6 +78,20 @@
 //  jet. That matching is separate from the JES one: one to one as well (truth jets by decreasing pT, closest free reco jet
 //  within Delta R < 0.75 R), but over all stored truth jets, not only the fiducial ones. MB mode: match state "incl"
 //  (no truth).
+// Leading tower (tasks/jet-leading-tower.md), only for trees with lead_sum_pt_<ue>_<r> (JetValidationv3 with
+//  set_do_lead_constituent and the summed tower): the reco jets with E > 0 and |eta| < eta_max, split by the same match as
+//  the OHCal fraction templates, vs the calibrated jet pT. A jet without a leading tower goes to the underflow, so the
+//  share of jets above a threshold is the integral above it over the full integral (under- and overflow included).
+//  - h2LeadSumPt_<r>_<ue>_<match>_cent_<lo>_<hi>: pT of the leading summed tower (0.1 x 0.1, EMCal + IHCal + OHCal);
+//  - h2LeadPt_<r>_<ue>_<match>_cent_<lo>_<hi>: pT of the leading single-layer tower, the same jets;
+//  - h2LeadSumFrac_<emcal|ihcal|ohcal>_<r>_<ue>_<match>_cent_<lo>_<hi>: E share of a layer in the leading summed tower
+//    (outside [0, 1] if a layer is negative after the UE subtraction);
+//  - h2LeadSumPtTruth_<r>_<ue>_pt_<lo>_<hi>_cent_<lo>_<hi>: matched jets in a calibrated reco pT window, pT of the
+//    leading summed tower vs the matched truth jet pT.
+// Random cones (one per event), only for trees with rcone_<r>_sub1_lead_sum_pt:
+//  h2ConeLeadSumPt_<r>_cent_<lo>_<hi>: pT of the leading summed tower of the cone vs the raw cone pT (signed scalar sum of
+//  the subtracted tower ET, rcone_<r>_sub1_pt), cones with |eta| < eta_max. No energy cut, so the projection on the cone pT
+//  is the UE fluctuation distribution.
 class JetJES
 {
  public:
@@ -113,7 +127,7 @@ class JetJES
     case Mode::NOFLOW:
       return "Au+Au without flow (HIJING embedded MC or no-flow data+MC overlay)";
     case Mode::MB:
-      return "minimum-bias HIJING without truth (OHCal fraction templates only)";
+      return "minimum-bias HIJING without truth (OHCal fraction templates and leading tower only)";
     case Mode::OVERLAY:
     default:
       return "data+MC overlay";
@@ -261,6 +275,29 @@ class JetJES
   // [set][match][cent]
   using FracArray = std::array<std::array<std::array<TH2 *, m_num_cent_bins>, m_max_frac_match>, m_frac_sets.size()>;
 
+  // Leading tower: 0.1 GeV bins, so any threshold of the scan is a bin edge; jet pT binning of h2LeadPt in Jet-V2
+  static constexpr int m_bins_lead_tower = 300;
+  static constexpr double m_lead_tower_low = 0;
+  static constexpr double m_lead_tower_high = 30;
+  static constexpr double m_lead_tower_none = -1;  // fill value of a jet or cone without a leading tower (underflow)
+  static constexpr int m_bins_lead_jet_pt = 90;
+  static constexpr double m_lead_jet_pt_low = 10;
+  static constexpr double m_lead_jet_pt_high = 100;
+  static constexpr int m_bins_lead_share = 80;
+  static constexpr double m_lead_share_low = -0.5;
+  static constexpr double m_lead_share_high = 1.5;
+  static constexpr std::array<std::string_view, 3> m_layers = {"emcal", "ihcal", "ohcal"};
+  // calibrated reco pT windows of h2LeadSumPtTruth [GeV]
+  static constexpr std::array<int, 6> m_lead_pt_windows = {10, 15, 20, 25, 30, 40};
+  static constexpr size_t m_num_lead_windows = m_lead_pt_windows.size() - 1;
+  // raw cone pT, signed
+  static constexpr int m_bins_cone_pt = 200;
+  static constexpr double m_cone_pt_low = -40;
+  static constexpr double m_cone_pt_high = 60;
+
+  // [match][cent]
+  using MatchCentArray = std::array<CentArray<TH2>, m_max_frac_match>;
+
   struct ResponseHistSet
   {
     EtaCentArray<TH2> h2Resp_raw{};
@@ -275,6 +312,12 @@ class JetJES
     TH2 *h2RecoEta_calib{nullptr};
     // OHCal fraction x vs reco raw pT (only for trees with ohcal_frac)
     FracArray h2OHCalFracPt{};
+    // leading tower vs calibrated jet pT (only for trees with lead_sum_pt)
+    MatchCentArray h2LeadSumPt{};
+    MatchCentArray h2LeadPt{};
+    std::array<MatchCentArray, m_layers.size()> h2LeadSumFrac{};
+    // [reco pT window], matched jets: leading summed tower vs pT_truth
+    std::array<CentArray<TH2>, m_num_lead_windows> h2LeadSumPtTruth{};
     // event plane angle (OVERLAY trees with psi2): response per dphi bin, matched truth, jet axis shift, reco jets
     AngleDPhiCentArray<TH2> h2RespDPhi_raw{};
     AngleDPhiCentArray<TH2> h2RespDPhi_calib{};
@@ -304,6 +347,8 @@ class JetJES
     // events: z_truth vs z_MBD, and z_MBD - z_truth vs the leading truth R=0.4 jet pT (only with the truth vertex)
     TH2 *h2ZvtxTruth{nullptr};
     TH2 *h2DzLeadPt{nullptr};
+    // [radius], random cones: leading summed tower vs raw cone pT (only for trees with the cone branches)
+    std::array<CentArray<TH2>, m_radii.size()> h2ConeLeadSumPt{};
     // [ue][radius]
     std::array<std::array<ResponseHistSet, m_radii.size()>, m_max_ue> resp{};
   };
@@ -318,6 +363,19 @@ class JetJES
     std::vector<double> *eta{nullptr};       // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> *e{nullptr};         // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> *ohcal_frac{nullptr};  // NOLINT(misc-non-private-member-variables-in-classes), reco only, optional
+    // leading tower, reco only, optional: single layer, and summed over the layers with its energy per layer (m_layers)
+    std::vector<double> *lead_pt{nullptr};                    // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> *lead_sum_pt{nullptr};                // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> *lead_sum_e{nullptr};                 // NOLINT(misc-non-private-member-variables-in-classes)
+    std::array<std::vector<double> *, 3> lead_sum_layer_e{};  // NOLINT(misc-non-private-member-variables-in-classes)
+  };
+
+  // random cone of the event, optional
+  struct ConeData
+  {
+    double eta{0};          // NOLINT(misc-non-private-member-variables-in-classes)
+    double pt{0};           // NOLINT(misc-non-private-member-variables-in-classes)
+    double lead_sum_pt{0};  // NOLINT(misc-non-private-member-variables-in-classes)
   };
 
   struct EventData
@@ -355,6 +413,8 @@ class JetJES
     std::array<JetData, m_radii.size()> truth;
     // [ue][radius]
     std::array<std::array<JetData, m_radii.size()>, m_max_ue> reco;
+    // [radius]
+    std::array<ConeData, m_radii.size()> cone;
   };
 
   // fiducial truth jet: index in the event and eta bin
@@ -412,6 +472,9 @@ class JetJES
 
   // OHCal fraction templates: every reco branch ohcal_frac_<ue>_<r> is in the trees
   bool m_has_ohcal_frac{false};
+  // leading tower: every reco branch of the single-layer and summed leading tower is in the trees; the same for the cones
+  bool m_has_lead_tower{false};
+  bool m_has_cone{false};
 
   // OVERLAY: iteremb jets in the trees (third UE method, its flow cuts in the event selection)
   bool m_has_iteremb{false};
@@ -431,7 +494,7 @@ class JetJES
   std::vector<bool> m_reco_used;
   // [truth jet index]: matched reco jet (-1: none), closest free reco jet when it was tried and its Delta R
   JetMatch::Result m_match;
-  // OHCal fraction templates: all truth jets by decreasing pT, reco jets taken, and the match
+  // OHCal fraction templates and leading tower: all truth jets by decreasing pT, reco jets taken, and the match
   std::vector<size_t> m_frac_truth_order;
   std::vector<bool> m_frac_reco_used;
   JetMatch::Result m_frac_result;
@@ -454,7 +517,12 @@ class JetJES
   static size_t dphi_bin(double dphi) { return std::min(static_cast<size_t>(dphi / m_dphi_max * m_num_dphi_bins), m_num_dphi_bins - 1); }
 
   void process_jets(size_t icent);
+  void match_all_truth(size_t ir, size_t iue);
+  // match state of reco jet jdx after match_all_truth, index into m_frac_match: matched 0 / unmatched 1, or incl 0 (MB)
+  size_t match_index(size_t jdx) const { return (!m_has_truth || m_frac_result.reco_match[jdx] >= 0) ? 0 : 1; }
   void fill_ohcal_frac(size_t ir, size_t iue, size_t icent);
+  void fill_lead_tower(size_t ir, size_t iue, size_t icent);
+  void fill_cones(size_t icent);
   void process_events();
   void print_event_info(long long event_idx) const;
   void open_dump();
@@ -566,7 +634,30 @@ void JetJES::setup_chain()
     }
   }
   std::cout << std::format("OHCal fraction (ohcal_frac): {}\n", m_has_ohcal_frac ? "found, filling the x templates" : "not in the trees, no x templates");
-  // without truth the x templates are the only output
+  // leading tower: only if every reco jet collection has all its branches (trees made with set_do_lead_constituent)
+  auto lead_branches = [](std::string_view ue, std::string_view r)
+  {
+    std::vector<std::string> names = {std::format("lead_pt_{}_{}", ue, r), std::format("lead_sum_pt_{}_{}", ue, r), std::format("lead_sum_e_{}_{}", ue, r)};
+    for (std::string_view layer : m_layers)
+    {
+      names.push_back(std::format("lead_sum_{}_e_{}_{}", layer, ue, r));
+    }
+    return names;
+  };
+  m_has_lead_tower = true;
+  m_has_cone = true;
+  for (const auto &rc : m_radii)
+  {
+    for (const auto &ue : m_ue_list)
+    {
+      m_has_lead_tower = m_has_lead_tower && std::ranges::all_of(lead_branches(ue.branch, rc.tag), [this](const std::string &name)
+                                                                 { return m_chain->GetBranch(name.c_str()) != nullptr; });
+    }
+    m_has_cone = m_has_cone && m_chain->GetBranch(std::format("rcone_{}_sub1_lead_sum_pt", rc.tag).c_str()) != nullptr;
+  }
+  std::cout << std::format("Leading tower (lead_pt, lead_sum_*): {}\n", m_has_lead_tower ? "found, filling the leading-tower hists" : "not in the trees, no leading-tower hists");
+  std::cout << std::format("Random cones with the leading tower: {}\n", m_has_cone ? "found, filling the cone hists" : "not in the trees, no cone hists");
+  // without truth the x templates (and the leading tower) are the only output
   if (!m_has_truth && !m_has_ohcal_frac)
   {
     throw std::runtime_error(std::format("MB mode needs the ohcal_frac branches, not in '{}'", m_input_file));
@@ -597,6 +688,25 @@ void JetJES::setup_chain()
       {
         set_branch(std::format("ohcal_frac_{}_{}", ue, r), &reco.ohcal_frac);
       }
+      if (m_has_lead_tower)
+      {
+        const std::vector<std::string> names = lead_branches(ue, r);
+        set_branch(names[0], &reco.lead_pt);
+        set_branch(names[1], &reco.lead_sum_pt);
+        set_branch(names[2], &reco.lead_sum_e);
+        for (size_t il = 0; il < m_layers.size(); ++il)
+        {
+          set_branch(names[3 + il], &reco.lead_sum_layer_e[il]);
+        }
+      }
+    }
+
+    if (m_has_cone)
+    {
+      ConeData &cone = ed.cone[ir];
+      set_branch(std::format("rcone_{}_eta", r), &cone.eta);
+      set_branch(std::format("rcone_{}_sub1_pt", r), &cone.pt);
+      set_branch(std::format("rcone_{}_sub1_lead_sum_pt", r), &cone.lead_sum_pt);
     }
   }
 
@@ -879,6 +989,52 @@ void JetJES::init_hists()
           }
         }
       }
+
+      if (m_has_lead_tower)
+      {
+        for (size_t icent = 0; icent < num_cent_bins(); ++icent)
+        {
+          auto [cent_low, cent_high] = cent_range(icent);
+          const std::string cent_label = m_is_pp ? std::string("p+p") : std::format("{} - {}%", cent_low, cent_high);
+          const std::string cent_suffix = std::format("cent_{}_{}", cent_low, cent_high);
+          const std::string jet_label = std::format("R = {:.1f}, {}, |#eta| < {}", rc.radius, ue, rc.eta_max);
+          // y axis against the calibrated jet pT
+          auto book = [&](const std::string &name, const std::string &title, int bins_y, double y_low, double y_high)
+          {
+            m_hists2D[name] = std::make_unique<TH2F>(name.c_str(), title.c_str(), m_bins_lead_jet_pt, m_lead_jet_pt_low, m_lead_jet_pt_high, bins_y, y_low, y_high);
+            return m_hists2D[name].get();
+          };
+
+          for (size_t im = 0; im < m_frac_match.size(); ++im)
+          {
+            const std::string suffix = std::format("{}_{}_{}_{}", r, ue, m_frac_match[im], cent_suffix);
+            const std::string label = std::format("{}, {}, {}; p_{{T}}^{{reco, calib}} [GeV]", jet_label, m_frac_match[im], cent_label);
+            h.h2LeadSumPt[im][icent] = book(std::format("h2LeadSumPt_{}", suffix), std::format("{}; Leading Summed Tower p_{{T}} [GeV]", label), m_bins_lead_tower, m_lead_tower_low, m_lead_tower_high);
+            h.h2LeadPt[im][icent] = book(std::format("h2LeadPt_{}", suffix), std::format("{}; Leading Single-Layer Tower p_{{T}} [GeV]", label), m_bins_lead_tower, m_lead_tower_low, m_lead_tower_high);
+            for (size_t il = 0; il < m_layers.size(); ++il)
+            {
+              h.h2LeadSumFrac[il][im][icent] = book(std::format("h2LeadSumFrac_{}_{}", m_layers[il], suffix), std::format("{}; Leading Summed Tower, {} E Share", label, m_layers[il]), m_bins_lead_share, m_lead_share_low, m_lead_share_high);
+            }
+          }
+
+          for (size_t iw = 0; m_has_truth && iw < m_num_lead_windows; ++iw)
+          {
+            const std::string name = std::format("h2LeadSumPtTruth_{}_{}_pt_{}_{}_{}", r, ue, m_lead_pt_windows[iw], m_lead_pt_windows[iw + 1], cent_suffix);
+            const std::string title = std::format("{}, matched, {}, {} #leq p_{{T}}^{{reco, calib}} < {} GeV; p_{{T}}^{{truth}} [GeV]; Leading Summed Tower p_{{T}} [GeV]", jet_label, cent_label, m_lead_pt_windows[iw], m_lead_pt_windows[iw + 1]);
+            m_hists2D[name] = std::make_unique<TH2F>(name.c_str(), title.c_str(), bins_pt, pt_low, pt_high, m_bins_lead_tower, m_lead_tower_low, m_lead_tower_high);
+            h.h2LeadSumPtTruth[iw][icent] = m_hists2D[name].get();
+          }
+        }
+      }
+    }
+
+    for (size_t icent = 0; m_has_cone && icent < num_cent_bins(); ++icent)
+    {
+      auto [cent_low, cent_high] = cent_range(icent);
+      const std::string name = std::format("h2ConeLeadSumPt_{}_cent_{}_{}", r, cent_low, cent_high);
+      const std::string title = std::format("Random cones, R = {:.1f}, |#eta| < {}, {} - {}%; p_{{T}}^{{cone, raw}} [GeV]; Leading Summed Tower p_{{T}} [GeV]", rc.radius, rc.eta_max, cent_low, cent_high);
+      m_hists2D[name] = std::make_unique<TH2F>(name.c_str(), title.c_str(), m_bins_cone_pt, m_cone_pt_low, m_cone_pt_high, m_bins_lead_tower, m_lead_tower_low, m_lead_tower_high);
+      m_hists.h2ConeLeadSumPt[ir][icent] = m_hists2D[name].get();
     }
 
     // event plane angle (OVERLAY trees with psi2): fiducial truth jets, eta inclusive
@@ -1063,6 +1219,7 @@ void JetJES::process_jets(size_t icent)
           }
         }
         fill_ohcal_frac(ir, iue, icent);
+        fill_lead_tower(ir, iue, icent);
       }
       continue;
     }
@@ -1186,30 +1343,23 @@ void JetJES::process_jets(size_t icent)
         dump_failed_matches(ir, iue);
       }
 
-      if (m_has_ohcal_frac)
+      if (m_has_ohcal_frac || m_has_lead_tower)
       {
+        match_all_truth(ir, iue);
         fill_ohcal_frac(ir, iue, icent);
+        fill_lead_tower(ir, iue, icent);
       }
     }
   }
 }
 
-// OHCal fraction templates: x vs reco raw pT of the reco jets passing the data jet cuts (E > 0, |eta| < eta_max, x
-// finite), for every jet and for the leading one, split by the truth match. The match is one to one over all stored truth
-// jets (not only the fiducial ones of the JES), so a reco jet near the fiducial edge with its truth jet just outside it
-// is still matched.
-void JetJES::fill_ohcal_frac(size_t ir, size_t iue, size_t icent)
+// Truth match of the OHCal fraction templates and the leading tower (m_frac_result): one to one over all stored truth jets
+// (not only the fiducial ones of the JES), so a reco jet near the fiducial edge with its truth jet just outside it is still
+// matched. Not called in MB mode (no truth).
+void JetJES::match_all_truth(size_t ir, size_t iue)
 {
-  const RadiusConfig &rc = m_radii[ir];
   const JetData &truth = m_event_data.truth[ir];
   const JetData &reco = m_event_data.reco[iue][ir];
-  const FracArray &h = m_hists.resp[iue][ir].h2OHCalFracPt;
-
-  if (!reco.ohcal_frac)
-  {
-    return;
-  }
-
   const size_t n_reco = reco.pt->size();
 
   // E <= 0 jets are not analysis jets: never matched
@@ -1219,20 +1369,29 @@ void JetJES::fill_ohcal_frac(size_t ir, size_t iue, size_t icent)
     m_frac_reco_used[jdx] = reco.e->at(jdx) <= 0;
   }
 
-  // MB: no truth, every jet goes to the single match state "incl"
-  if (m_has_truth)
-  {
-    m_frac_truth_order.resize(truth.pt->size());
-    std::iota(m_frac_truth_order.begin(), m_frac_truth_order.end(), size_t{0});
-    std::ranges::sort(m_frac_truth_order, [&](size_t a, size_t b)
-                      { return truth.pt->at(a) > truth.pt->at(b); });
+  m_frac_truth_order.resize(truth.pt->size());
+  std::iota(m_frac_truth_order.begin(), m_frac_truth_order.end(), size_t{0});
+  std::ranges::sort(m_frac_truth_order, [&](size_t a, size_t b)
+                    { return truth.pt->at(a) > truth.pt->at(b); });
 
-    JetMatch::match(m_frac_truth_order, *truth.eta, *truth.phi, *reco.eta, *reco.phi, m_match_radius_frac * rc.radius, m_frac_reco_used,
-                    m_frac_result);
+  JetMatch::match(m_frac_truth_order, *truth.eta, *truth.phi, *reco.eta, *reco.phi, m_match_radius_frac * m_radii[ir].radius, m_frac_reco_used,
+                  m_frac_result);
+}
+
+// OHCal fraction templates: x vs reco raw pT of the reco jets passing the data jet cuts (E > 0, |eta| < eta_max, x
+// finite), for every jet and for the leading one, split by the truth match (match_all_truth; MB: every jet is "incl")
+void JetJES::fill_ohcal_frac(size_t ir, size_t iue, size_t icent)
+{
+  const RadiusConfig &rc = m_radii[ir];
+  const JetData &reco = m_event_data.reco[iue][ir];
+  const FracArray &h = m_hists.resp[iue][ir].h2OHCalFracPt;
+
+  if (!reco.ohcal_frac)
+  {
+    return;
   }
-  // index into m_frac_match: matched 0 / unmatched 1, or incl 0
-  auto match_index = [&](size_t jdx) -> size_t
-  { return (!m_has_truth || m_frac_result.reco_match[jdx] >= 0) ? 0 : 1; };
+
+  const size_t n_reco = reco.pt->size();
 
   // as Jet-Dijet: the leading jet is picked among the jets passing the cuts, then skipped if its x is not finite
   std::optional<size_t> lead;
@@ -1256,6 +1415,63 @@ void JetJES::fill_ohcal_frac(size_t ir, size_t iue, size_t icent)
   if (lead && std::isfinite(reco.ohcal_frac->at(*lead)))
   {
     h[1][match_index(*lead)][icent]->Fill(reco.ohcal_frac->at(*lead), reco.pt->at(*lead));
+  }
+}
+
+// Leading summed and single-layer tower of the reco jets passing the data jet cuts (E > 0, |eta| < eta_max), split by the
+// truth match (match_all_truth; MB: every jet is "incl")
+void JetJES::fill_lead_tower(size_t ir, size_t iue, size_t icent)
+{
+  if (!m_has_lead_tower)
+  {
+    return;
+  }
+
+  const JetData &truth = m_event_data.truth[ir];
+  const JetData &reco = m_event_data.reco[iue][ir];
+  const ResponseHistSet &h = m_hists.resp[iue][ir];
+  auto or_none = [](double lead)
+  { return std::isfinite(lead) ? lead : m_lead_tower_none; };
+
+  for (size_t jdx = 0; jdx < reco.pt->size(); ++jdx)
+  {
+    if (reco.e->at(jdx) <= 0 || std::abs(reco.eta->at(jdx)) >= m_radii[ir].eta_max)
+    {
+      continue;
+    }
+    const size_t im = match_index(jdx);
+    const double pt = reco.pt_calib->at(jdx);
+    const double lead_sum = or_none(reco.lead_sum_pt->at(jdx));
+    h.h2LeadSumPt[im][icent]->Fill(pt, lead_sum);
+    h.h2LeadPt[im][icent]->Fill(pt, or_none(reco.lead_pt->at(jdx)));
+
+    const double lead_sum_e = reco.lead_sum_e->at(jdx);
+    if (std::isfinite(lead_sum_e) && lead_sum_e > 0)
+    {
+      for (size_t il = 0; il < m_layers.size(); ++il)
+      {
+        h.h2LeadSumFrac[il][im][icent]->Fill(pt, reco.lead_sum_layer_e[il]->at(jdx) / lead_sum_e);
+      }
+    }
+
+    if (m_has_truth && im == 0 && pt >= m_lead_pt_windows.front() && pt < m_lead_pt_windows.back())
+    {
+      const auto iw = static_cast<size_t>(std::distance(m_lead_pt_windows.begin(), std::ranges::upper_bound(m_lead_pt_windows, pt))) - 1;
+      h.h2LeadSumPtTruth[iw][icent]->Fill(truth.pt->at(static_cast<size_t>(m_frac_result.reco_match[jdx])), lead_sum);
+    }
+  }
+}
+
+// The random cone of each radius: leading summed tower vs raw cone pT
+void JetJES::fill_cones(size_t icent)
+{
+  for (size_t ir = 0; m_has_cone && ir < m_radii.size(); ++ir)
+  {
+    const ConeData &cone = m_event_data.cone[ir];
+    if (std::abs(cone.eta) < m_radii[ir].eta_max)
+    {
+      m_hists.h2ConeLeadSumPt[ir][icent]->Fill(cone.pt, std::isfinite(cone.lead_sum_pt) ? cone.lead_sum_pt : m_lead_tower_none);
+    }
   }
 }
 
@@ -1526,6 +1742,7 @@ void JetJES::process_events()
 
     // Jets
     process_jets(*icent);
+    fill_cones(*icent);
 
     if (m_verbosity > 0)
     {
@@ -1622,7 +1839,7 @@ int main(int argc, const char *const argv[])
     std::cout << "  mode: 0 data+MC overlay made with flow (iter / iternf, + iteremb and the dphi histograms if in the trees; Calo-MBD file required; default)" << std::endl;
     std::cout << "        1 p+p MC (Fun4All_PP_JES; unsub / iternf, calo_mbd_file not used: pass none)" << std::endl;
     std::cout << "        2 Au+Au without flow (HIJING embedded MC or no-flow overlay; iternf; calo_mbd_file optional: none = no Calo-MBD cut)" << std::endl;
-    std::cout << "        3 minimum-bias HIJING without truth (iternf; no window, no matching, OHCal fraction templates only; calo_mbd_file optional)" << std::endl;
+    std::cout << "        3 minimum-bias HIJING without truth (iternf; no window, no matching, OHCal fraction templates and leading tower only; calo_mbd_file optional)" << std::endl;
     std::cout << "  dump_pt_min: write the fiducial truth jets with pT >= dump_pt_min [GeV] that fail the matching to a text file (<= 0: off, default)" << std::endl;
     return 1;
   }
