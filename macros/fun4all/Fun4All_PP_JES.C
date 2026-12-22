@@ -149,6 +149,7 @@ void Fun4All_PP_JES(const std::string &flist_calo = "DST_CALO_CLUSTER_pythia8_Je
   jet_validation->set_do_mult(false);
   jet_validation->set_do_mult_noflow(false);
   jet_validation->set_do_timing(true);
+  jet_validation->set_do_lead_constituent(true);
   jet_validation->set_jet_pt_min(jet_pt_min);
   jet_validation->Verbosity(Fun4AllBase::VERBOSITY_QUIET);
   se->registerSubsystem(jet_validation);
