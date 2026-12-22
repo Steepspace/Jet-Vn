@@ -34,6 +34,7 @@
 #include <treefiller/TreeFiller.h>
 
 #include "JetUtils.h"
+#include "SummedTower.h"
 
 // -- vertex
 #include <globalvertex/GlobalVertex.h>
@@ -158,6 +159,13 @@ int JetValidationv3::Init([[maybe_unused]] PHCompositeNode *topNode)
       tree->Branch(("lead_e_" + tag).c_str(), &jd.lead_e);
       tree->Branch(("lead_calo_" + tag).c_str(), &jd.lead_calo);
       tree->Branch(("lead_index_" + tag).c_str(), &jd.lead_index);
+
+      tree->Branch(("lead_sum_pt_" + tag).c_str(), &jd.lead_sum_pt);
+      tree->Branch(("lead_sum_e_" + tag).c_str(), &jd.lead_sum_e);
+      tree->Branch(("lead_sum_index_" + tag).c_str(), &jd.lead_sum_index);
+      tree->Branch(("lead_sum_emcal_e_" + tag).c_str(), &jd.lead_sum_emcal_e);
+      tree->Branch(("lead_sum_ihcal_e_" + tag).c_str(), &jd.lead_sum_ihcal_e);
+      tree->Branch(("lead_sum_ohcal_e_" + tag).c_str(), &jd.lead_sum_ohcal_e);
     }
 
     if (m_do_detailed)
@@ -424,6 +432,9 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
     zvtx = vtx->get_z();
   }
 
+  // leading summed tower: reused for every jet, cleared before each
+  SummedTowerMaker summed_towers;
+
   // pT_calib: written into the jet by JetCalib (Jet::get_pt_calib(), Jetv3);
   // NaN when JetCalib did not run on this node -> false (abort the run)
   auto fill_jets = [&](JetContainer* jets, JetData& jd, double jet_radius,
@@ -540,6 +551,7 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
           double lead_e = std::numeric_limits<double>::quiet_NaN();
           int lead_calo = -1;
           int lead_index = -1;
+          summed_towers.clear();
 
           // detailed: constituent towers per calo layer
           std::array<std::vector<int>, 3> tower_idx;
@@ -613,6 +625,11 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
               lead_index = static_cast<int>(channel);
             }
 
+            if (m_do_lead_const)
+            {
+              summed_towers.add(idx, static_cast<size_t>(calo), tower_energy, pt_tower);
+            }
+
             if (m_do_detailed)
             {
               tower_idx[calo].push_back(static_cast<int>(channel));
@@ -661,6 +678,14 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
             jd.lead_e.push_back(lead_e);
             jd.lead_calo.push_back(lead_calo);
             jd.lead_index.push_back(lead_index);
+
+            const SummedTower lead_sum = summed_towers.leading();
+            jd.lead_sum_pt.push_back(lead_sum.pt);
+            jd.lead_sum_e.push_back(lead_sum.e);
+            jd.lead_sum_index.push_back(lead_sum.index);
+            jd.lead_sum_emcal_e.push_back(lead_sum.calo_e[0]);
+            jd.lead_sum_ihcal_e.push_back(lead_sum.calo_e[1]);
+            jd.lead_sum_ohcal_e.push_back(lead_sum.calo_e[2]);
           }
 
           if (m_do_detailed)

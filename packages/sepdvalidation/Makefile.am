@@ -21,7 +21,8 @@ pkginclude_HEADERS = \
   GlobalQA.h \
   JetUtils.h \
   RandomConeMaker.h \
-  RandomConeValidation.h
+  RandomConeValidation.h \
+  SummedTower.h
 
 lib_LTLIBRARIES = \
   libsEPDValidation.la

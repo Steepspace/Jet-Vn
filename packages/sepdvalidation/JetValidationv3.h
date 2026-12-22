@@ -49,7 +49,7 @@ class JetValidationv3 : public SubsysReco
   // store per-jet timing (jet time and per calo layer time) and per-jet calo fractions
   void set_do_timing(bool b = true) { m_do_timing = b; }
   void set_timing_e_threshold(double e) { m_timing_e_threshold = e; }
-  // store the highest-pT constituent tower of each jet
+  // store the highest-pT constituent tower of each jet: single layer (lead_*) and summed over the layers (lead_sum_*)
   void set_do_lead_constituent(bool b = true) { m_do_lead_const = b; }
   void set_do_r02(bool b = true) { m_do_r02 = b; }
   void set_do_r03(bool b = true) { m_do_r03 = b; }
@@ -109,6 +109,15 @@ class JetValidationv3 : public SubsysReco
     std::vector<int> lead_calo;   // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<int> lead_index;  // NOLINT(misc-non-private-member-variables-in-classes)
 
+    // leading summed tower (SummedTower.h; filled only with m_do_lead_const): the constituent towers at the same
+    // (ieta, iphi) added over the three layers. index = ieta * 64 + iphi; -1 if none found (the others NaN)
+    std::vector<double> lead_sum_pt;       // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> lead_sum_e;        // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<int> lead_sum_index;       // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> lead_sum_emcal_e;  // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> lead_sum_ihcal_e;  // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<double> lead_sum_ohcal_e;  // NOLINT(misc-non-private-member-variables-in-classes)
+
     // Detailed tower constituent info (nested vectors: 1 vector per jet in the event)
     std::vector<std::vector<int>> emcal_tower_index;        // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<std::vector<double>> emcal_tower_energy;   // NOLINT(misc-non-private-member-variables-in-classes)
@@ -144,6 +153,13 @@ class JetValidationv3 : public SubsysReco
       lead_e.clear();
       lead_calo.clear();
       lead_index.clear();
+
+      lead_sum_pt.clear();
+      lead_sum_e.clear();
+      lead_sum_index.clear();
+      lead_sum_emcal_e.clear();
+      lead_sum_ihcal_e.clear();
+      lead_sum_ohcal_e.clear();
 
       emcal_tower_index.clear();
       emcal_tower_energy.clear();
