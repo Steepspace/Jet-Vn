@@ -28,6 +28,7 @@
 #include <sepdvalidation/EventSkip.h>
 #include <sepdvalidation/GlobalQA.h>
 #include <sepdvalidation/JetValidationv3.h>
+#include <sepdvalidation/RandomConeValidation.h>
 #include <sepdvalidation/TruthJetValidation.h>
 
 #include <treefiller/TreeFiller.h>
@@ -222,9 +223,15 @@ void Fun4All_HIJING_JES(const std::string &flist_calo = "DST_CALO_CLUSTER_pythia
   jet_validation->set_do_mult(false);
   jet_validation->set_do_mult_noflow(false);
   jet_validation->set_do_timing(true);
+  jet_validation->set_do_lead_constituent(true);
   jet_validation->set_jet_pt_min(jet_pt_min);
   jet_validation->Verbosity(Fun4AllBase::VERBOSITY_QUIET);
   se->registerSubsystem(jet_validation);
+
+  // Random cones on the no-flow iter towers: UE fluctuations and leading summed tower (tasks/jet-leading-tower.md)
+  RandomConeValidation* random_cone_validation = new RandomConeValidation();
+  random_cone_validation->Verbosity(Fun4AllBase::VERBOSITY_QUIET);
+  se->registerSubsystem(random_cone_validation);
 
   // Tree Filler
   TreeFiller* tree_filler = TreeFiller::instance();
