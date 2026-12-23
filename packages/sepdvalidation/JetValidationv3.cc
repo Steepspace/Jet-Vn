@@ -166,6 +166,9 @@ int JetValidationv3::Init([[maybe_unused]] PHCompositeNode *topNode)
       tree->Branch(("lead_sum_emcal_e_" + tag).c_str(), &jd.lead_sum_emcal_e);
       tree->Branch(("lead_sum_ihcal_e_" + tag).c_str(), &jd.lead_sum_ihcal_e);
       tree->Branch(("lead_sum_ohcal_e_" + tag).c_str(), &jd.lead_sum_ohcal_e);
+
+      tree->Branch(("hard_tower_n_" + tag).c_str(), &jd.hard_tower_n);
+      tree->Branch(("hard_tower_pt_" + tag).c_str(), &jd.hard_tower_pt);
     }
 
     if (m_do_detailed)
@@ -686,6 +689,10 @@ int JetValidationv3::process_jets(PHCompositeNode *topNode)
             jd.lead_sum_emcal_e.push_back(lead_sum.calo_e[0]);
             jd.lead_sum_ihcal_e.push_back(lead_sum.calo_e[1]);
             jd.lead_sum_ohcal_e.push_back(lead_sum.calo_e[2]);
+
+            const std::vector<float> hard = summed_towers.above(SummedTowerMaker::HARD_PT_MIN);
+            jd.hard_tower_n.push_back(static_cast<int>(hard.size()));
+            jd.hard_tower_pt.insert(jd.hard_tower_pt.end(), hard.begin(), hard.end());
           }
 
           if (m_do_detailed)

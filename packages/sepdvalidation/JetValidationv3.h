@@ -49,7 +49,8 @@ class JetValidationv3 : public SubsysReco
   // store per-jet timing (jet time and per calo layer time) and per-jet calo fractions
   void set_do_timing(bool b = true) { m_do_timing = b; }
   void set_timing_e_threshold(double e) { m_timing_e_threshold = e; }
-  // store the highest-pT constituent tower of each jet: single layer (lead_*) and summed over the layers (lead_sum_*)
+  // store the highest-pT constituent tower of each jet: single layer (lead_*) and summed over the layers (lead_sum_*),
+  // and the pT of all its hard summed towers (hard_tower_*)
   void set_do_lead_constituent(bool b = true) { m_do_lead_const = b; }
   void set_do_r02(bool b = true) { m_do_r02 = b; }
   void set_do_r03(bool b = true) { m_do_r03 = b; }
@@ -118,6 +119,12 @@ class JetValidationv3 : public SubsysReco
     std::vector<double> lead_sum_ihcal_e;  // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> lead_sum_ohcal_e;  // NOLINT(misc-non-private-member-variables-in-classes)
 
+    // hard summed towers (SummedTower.h; filled only with m_do_lead_const): pT of the summed towers with
+    // pT >= SummedTowerMaker::HARD_PT_MIN, highest first. One flat list for all jets: the first hard_tower_n[0]
+    // values belong to jet 0, the next hard_tower_n[1] to jet 1, ...
+    std::vector<int> hard_tower_n;     // NOLINT(misc-non-private-member-variables-in-classes)
+    std::vector<float> hard_tower_pt;  // NOLINT(misc-non-private-member-variables-in-classes)
+
     // Detailed tower constituent info (nested vectors: 1 vector per jet in the event)
     std::vector<std::vector<int>> emcal_tower_index;        // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<std::vector<double>> emcal_tower_energy;   // NOLINT(misc-non-private-member-variables-in-classes)
@@ -160,6 +167,9 @@ class JetValidationv3 : public SubsysReco
       lead_sum_emcal_e.clear();
       lead_sum_ihcal_e.clear();
       lead_sum_ohcal_e.clear();
+
+      hard_tower_n.clear();
+      hard_tower_pt.clear();
 
       emcal_tower_index.clear();
       emcal_tower_energy.clear();

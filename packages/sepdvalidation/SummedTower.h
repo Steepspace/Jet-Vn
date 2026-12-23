@@ -2,8 +2,10 @@
 
 #include "geometry_constants.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -18,10 +20,13 @@ struct SummedTower
                                std::numeric_limits<double>::quiet_NaN()};  // E per layer: EMCal, IHCal, OHCal [GeV]
 };
 
-// Adds the towers of one jet or cone and finds the highest-pT summed tower. clear() before the next jet or cone.
+// Adds the towers of one jet or cone and finds the highest-pT summed tower and the hard ones. clear() before the next jet or cone.
 class SummedTowerMaker
 {
  public:
+  // lowest pT of the hard summed towers stored in the trees [GeV]
+  static constexpr double HARD_PT_MIN = 1.0;
+
   // idx = ieta * HCAL_PHI_BINS + iphi; calo: 0 = EMCal, 1 = IHCal, 2 = OHCal
   void add(std::size_t idx, std::size_t calo, double e, double pt)
   {
@@ -48,6 +53,21 @@ class SummedTowerMaker
       }
     }
     return lead;
+  }
+
+  // pT of the summed towers with pT >= pt_min, highest first; empty if there is none
+  std::vector<float> above(double pt_min) const
+  {
+    std::vector<float> pts;
+    for (std::size_t idx : m_used)
+    {
+      if (m_towers[idx].pt >= pt_min)
+      {
+        pts.push_back(static_cast<float>(m_towers[idx].pt));
+      }
+    }
+    std::ranges::sort(pts, std::greater{});
+    return pts;
   }
 
   void clear()
