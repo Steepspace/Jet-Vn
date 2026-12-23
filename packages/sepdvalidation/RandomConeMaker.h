@@ -40,6 +40,9 @@ struct RandomCone {
   // Leading summed tower of the cone, as for the jets (index -1 and NaN if no tower is in the cone)
   SummedTower lead_sum;
 
+  // pT of the summed towers with pT >= SummedTowerMaker::HARD_PT_MIN, highest first, as for the jets
+  std::vector<float> hard_tower_pt;
+
   // Tower level details per calorimeter
   std::vector<int> emcal_tower_index;
   std::vector<double> emcal_tower_energy;

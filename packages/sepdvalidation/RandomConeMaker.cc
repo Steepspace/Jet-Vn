@@ -147,6 +147,7 @@ RandomCone RandomConeMaker::generate(
 
   cone.pt_vec = std::hypot(cone.px, cone.py);
   cone.lead_sum = summed_towers.leading();
+  cone.hard_tower_pt = summed_towers.above(SummedTowerMaker::HARD_PT_MIN);
 
   // cone time: energy-weighted over the towers above the timing threshold (NaN if none, as for the jets)
   double t_all = 0.0;

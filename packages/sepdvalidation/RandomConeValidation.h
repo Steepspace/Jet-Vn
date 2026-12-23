@@ -55,6 +55,9 @@ class RandomConeValidation : public SubsysReco
     // Leading summed tower of the subtracted cone (SummedTower.h), vertex-corrected pT; NaN if no tower is in the cone
     double lead_sum_pt_sub1{std::numeric_limits<double>::quiet_NaN()};  // NOLINT(misc-non-private-member-variables-in-classes)
 
+    // pT of the hard summed towers of the subtracted cone (>= SummedTowerMaker::HARD_PT_MIN), highest first
+    std::vector<float> hard_tower_pt_sub1;  // NOLINT(misc-non-private-member-variables-in-classes)
+
     // Detailed tower info - Unsubtracted
     std::vector<int> emcal_tower_index;     // NOLINT(misc-non-private-member-variables-in-classes)
     std::vector<double> emcal_tower_energy;  // NOLINT(misc-non-private-member-variables-in-classes)
@@ -91,6 +94,7 @@ class RandomConeValidation : public SubsysReco
       t_calo_sub1.fill(std::numeric_limits<double>::quiet_NaN());
       calo_energy_sub1.fill(0);
       lead_sum_pt_sub1 = std::numeric_limits<double>::quiet_NaN();
+      hard_tower_pt_sub1.clear();
 
       emcal_tower_index.clear();
       emcal_tower_energy.clear();
