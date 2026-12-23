@@ -1,6 +1,7 @@
 // -- utils
 #include "myUtils.C"
-#include "JetMatch.h"  // one-to-one truth-reco matching (shared with Jet-V2Overlay)
+#include "JetJESCalib.h"  // the jet calibration, applied to the random cones (shared with Jet-RCone)
+#include "JetMatch.h"     // one-to-one truth-reco matching (shared with Jet-V2Overlay)
 
 // ====================================================================
 // Standard C++ Includes
@@ -92,6 +93,11 @@
 //  h2ConeLeadSumPt_<r>_cent_<lo>_<hi>: pT of the leading summed tower of the cone vs the raw cone pT (signed scalar sum of
 //  the subtracted tower ET, rcone_<r>_sub1_pt), cones with |eta| < eta_max. No energy cut, so the projection on the cone pT
 //  is the UE fluctuation distribution.
+//  h2ConeLeadSumPtCalib_<r>_cent_<lo>_<hi>: the same leading tower vs the cone pT treated as a jet, to compare with
+//  h2LeadSumPt: energy > 0, vector-sum pT (rcone_<r>_sub1_pt_vec) calibrated with the JES of the trees at the cone eta and the
+//  event vertex (JetJESCalib.h).
+//  hJesClosure_<r>: jets (E > 0, every UE method) whose pt_calib was recomputed from their raw pT, and those that disagree
+//  (must be 0, otherwise the cones do not have the calibration of the jets).
 class JetJES
 {
  public:
@@ -349,6 +355,9 @@ class JetJES
     TH2 *h2DzLeadPt{nullptr};
     // [radius], random cones: leading summed tower vs raw cone pT (only for trees with the cone branches)
     std::array<CentArray<TH2>, m_radii.size()> h2ConeLeadSumPt{};
+    // the same vs the calibrated cone pT, and the closure of the calibration on the jets
+    std::array<CentArray<TH2>, m_radii.size()> h2ConeLeadSumPtCalib{};
+    std::array<TH1 *, m_radii.size()> hJesClosure{};
     // [ue][radius]
     std::array<std::array<ResponseHistSet, m_radii.size()>, m_max_ue> resp{};
   };
@@ -374,7 +383,9 @@ class JetJES
   struct ConeData
   {
     double eta{0};          // NOLINT(misc-non-private-member-variables-in-classes)
-    double pt{0};           // NOLINT(misc-non-private-member-variables-in-classes)
+    double pt{0};           // NOLINT(misc-non-private-member-variables-in-classes), scalar sum, signed
+    double pt_vec{0};       // NOLINT(misc-non-private-member-variables-in-classes), vector sum, as the jets
+    double energy{0};       // NOLINT(misc-non-private-member-variables-in-classes)
     double lead_sum_pt{0};  // NOLINT(misc-non-private-member-variables-in-classes)
   };
 
@@ -475,6 +486,8 @@ class JetJES
   // leading tower: every reco branch of the single-layer and summed leading tower is in the trees; the same for the cones
   bool m_has_lead_tower{false};
   bool m_has_cone{false};
+  // calibration of the cones, only loaded with them
+  JetJESCalib::LegacyJES m_jes;
 
   // OVERLAY: iteremb jets in the trees (third UE method, its flow cuts in the event selection)
   bool m_has_iteremb{false};
@@ -523,6 +536,7 @@ class JetJES
   void fill_ohcal_frac(size_t ir, size_t iue, size_t icent);
   void fill_lead_tower(size_t ir, size_t iue, size_t icent);
   void fill_cones(size_t icent);
+  void check_jes_closure();
   void process_events();
   void print_event_info(long long event_idx) const;
   void open_dump();
@@ -657,6 +671,16 @@ void JetJES::setup_chain()
   }
   std::cout << std::format("Leading tower (lead_pt, lead_sum_*): {}\n", m_has_lead_tower ? "found, filling the leading-tower hists" : "not in the trees, no leading-tower hists");
   std::cout << std::format("Random cones with the leading tower: {}\n", m_has_cone ? "found, filling the cone hists" : "not in the trees, no cone hists");
+  if (m_has_cone)
+  {
+    std::vector<double> radii;
+    for (const auto &rc : m_radii)
+    {
+      radii.push_back(rc.radius);
+    }
+    m_jes.load(JetJESCalib::default_file, radii);
+    std::cout << std::format("Cone calibration: {}\n", JetJESCalib::default_file);
+  }
   // without truth the x templates (and the leading tower) are the only output
   if (!m_has_truth && !m_has_ohcal_frac)
   {
@@ -706,6 +730,8 @@ void JetJES::setup_chain()
       ConeData &cone = ed.cone[ir];
       set_branch(std::format("rcone_{}_eta", r), &cone.eta);
       set_branch(std::format("rcone_{}_sub1_pt", r), &cone.pt);
+      set_branch(std::format("rcone_{}_sub1_pt_vec", r), &cone.pt_vec);
+      set_branch(std::format("rcone_{}_sub1_energy", r), &cone.energy);
       set_branch(std::format("rcone_{}_sub1_lead_sum_pt", r), &cone.lead_sum_pt);
     }
   }
@@ -1035,6 +1061,19 @@ void JetJES::init_hists()
       const std::string title = std::format("Random cones, R = {:.1f}, |#eta| < {}, {} - {}%; p_{{T}}^{{cone, raw}} [GeV]; Leading Summed Tower p_{{T}} [GeV]", rc.radius, rc.eta_max, cent_low, cent_high);
       m_hists2D[name] = std::make_unique<TH2F>(name.c_str(), title.c_str(), m_bins_cone_pt, m_cone_pt_low, m_cone_pt_high, m_bins_lead_tower, m_lead_tower_low, m_lead_tower_high);
       m_hists.h2ConeLeadSumPt[ir][icent] = m_hists2D[name].get();
+
+      const std::string name_calib = std::format("h2ConeLeadSumPtCalib_{}_cent_{}_{}", r, cent_low, cent_high);
+      const std::string title_calib = std::format("Random cones, R = {:.1f}, |#eta| < {}, E > 0, {} - {}%; p_{{T}}^{{cone, calib}} [GeV]; Leading Summed Tower p_{{T}} [GeV]", rc.radius, rc.eta_max, cent_low, cent_high);
+      m_hists2D[name_calib] = std::make_unique<TH2F>(name_calib.c_str(), title_calib.c_str(), m_bins_lead_jet_pt, m_lead_jet_pt_low, m_lead_jet_pt_high, m_bins_lead_tower, m_lead_tower_low, m_lead_tower_high);
+      m_hists.h2ConeLeadSumPtCalib[ir][icent] = m_hists2D[name_calib].get();
+    }
+    if (m_has_cone)
+    {
+      const std::string name = std::format("hJesClosure_{}", r);
+      m_hists1D[name] = std::make_unique<TH1D>(name.c_str(), "JES closure (jets with E > 0); ; Jets", 2, 0, 2);
+      m_hists1D[name]->GetXaxis()->SetBinLabel(1, "Checked");
+      m_hists1D[name]->GetXaxis()->SetBinLabel(2, "Disagree with p_{T}^{calib}");
+      m_hists.hJesClosure[ir] = m_hists1D[name].get();
     }
 
     // event plane angle (OVERLAY trees with psi2): fiducial truth jets, eta inclusive
@@ -1462,15 +1501,48 @@ void JetJES::fill_lead_tower(size_t ir, size_t iue, size_t icent)
   }
 }
 
-// The random cone of each radius: leading summed tower vs raw cone pT
+// The random cone of each radius: leading summed tower vs raw cone pT, and vs the cone pT calibrated as a jet
 void JetJES::fill_cones(size_t icent)
 {
   for (size_t ir = 0; m_has_cone && ir < m_radii.size(); ++ir)
   {
     const ConeData &cone = m_event_data.cone[ir];
-    if (std::abs(cone.eta) < m_radii[ir].eta_max)
+    if (std::abs(cone.eta) >= m_radii[ir].eta_max)
     {
-      m_hists.h2ConeLeadSumPt[ir][icent]->Fill(cone.pt, std::isfinite(cone.lead_sum_pt) ? cone.lead_sum_pt : m_lead_tower_none);
+      continue;
+    }
+    const double lead_sum = std::isfinite(cone.lead_sum_pt) ? cone.lead_sum_pt : m_lead_tower_none;
+    m_hists.h2ConeLeadSumPt[ir][icent]->Fill(cone.pt, lead_sum);
+    // the energy cut of the jets; the calibration is only defined for pT > 0
+    if (cone.energy > 0 && cone.pt_vec > 0)
+    {
+      const float calib = m_jes.calib(ir, static_cast<float>(cone.pt_vec), static_cast<float>(m_event_data.zvtx), static_cast<float>(cone.eta));
+      m_hists.h2ConeLeadSumPtCalib[ir][icent]->Fill(calib, lead_sum);
+    }
+  }
+}
+
+// The cones have the calibration of the jets only if it reproduces the stored pt_calib of the jets
+void JetJES::check_jes_closure()
+{
+  for (size_t ir = 0; m_has_cone && ir < m_radii.size(); ++ir)
+  {
+    for (size_t iue = 0; iue < m_ue_list.size(); ++iue)
+    {
+      const JetData &reco = m_event_data.reco[iue][ir];
+      for (size_t jdx = 0; jdx < reco.pt->size(); ++jdx)
+      {
+        if (reco.e->at(jdx) <= 0)
+        {
+          continue;
+        }
+        const float recalib = m_jes.calib(ir, static_cast<float>(reco.pt->at(jdx)), static_cast<float>(m_event_data.zvtx), static_cast<float>(reco.eta->at(jdx)));
+        m_hists.hJesClosure[ir]->Fill(0);
+        if (!JetJESCalib::closes(recalib, reco.pt_calib->at(jdx)))
+        {
+          m_hists.hJesClosure[ir]->Fill(1);
+        }
+      }
     }
   }
 }
@@ -1743,6 +1815,7 @@ void JetJES::process_events()
     // Jets
     process_jets(*icent);
     fill_cones(*icent);
+    check_jes_closure();
 
     if (m_verbosity > 0)
     {
@@ -1757,6 +1830,12 @@ void JetJES::process_events()
     std::cout << std::format("{}: {}\n", name, events);
   }
   std::cout << std::format("{:#<20}\n", "");
+
+  for (size_t ir = 0; m_has_cone && ir < m_radii.size(); ++ir)
+  {
+    std::cout << std::format("JES closure {}: {:.0f} jets checked, {:.0f} disagree with pt_calib (must be 0)\n", m_radii[ir].tag,
+                             m_hists.hJesClosure[ir]->GetBinContent(1), m_hists.hJesClosure[ir]->GetBinContent(2));
+  }
 
   std::cout << "Finished... process_events" << std::endl;
 }
