@@ -96,6 +96,10 @@
 //  h2ConeLeadSumPtCalib_<r>_cent_<lo>_<hi>: the same leading tower vs the cone pT treated as a jet, to compare with
 //  h2LeadSumPt: energy > 0, vector-sum pT (rcone_<r>_sub1_pt_vec) calibrated with the JES of the trees at the cone eta and the
 //  event vertex (JetJESCalib.h).
+//  Cone QA, vs centrality in 1 % bins; the pT is the signed scalar sum, cones with |eta| < eta_max unless stated:
+//  - h2ConeEtaPhi_<r>: position of every cone, before the |eta| cut;
+//  - h2ConeCutsCent_<r>: cones left after each cut (all, |eta|, E > 0, calibrated pT >= 10 GeV);
+//  - h2ConeSubPtCent_<r>: UE-subtracted cone pT; h2ConeBkgPtCent_<r>: the UE pT taken out of the cone (unsubtracted - subtracted).
 //  hJesClosure_<r>: jets (E > 0, every UE method) whose pt_calib was recomputed from their raw pT, and those that disagree
 //  (must be 0, otherwise the cones do not have the calibration of the jets).
 class JetJES
@@ -300,6 +304,17 @@ class JetJES
   static constexpr int m_bins_cone_pt = 200;
   static constexpr double m_cone_pt_low = -40;
   static constexpr double m_cone_pt_high = 60;
+  // cone QA: 1 % centrality bins as hCentrality, position, and UE pT in the cone
+  static constexpr int m_bins_cone_cent = 60;
+  static constexpr double m_cone_cent_low = -0.5;
+  static constexpr double m_cone_cent_high = 59.5;
+  static constexpr int m_bins_cone_eta = 110;
+  static constexpr double m_cone_eta_axis = 1.1;
+  static constexpr int m_bins_cone_phi = 64;
+  static constexpr int m_bins_cone_bkg = 160;
+  static constexpr double m_cone_bkg_high = 80;
+  // steps of h2ConeCutsCent, in bin order
+  static constexpr std::array<const char *, 4> m_cone_cuts = {"All", "|#eta|", "E > 0", "p_{T}^{calib} #geq 10 GeV"};
 
   // [match][cent]
   using MatchCentArray = std::array<CentArray<TH2>, m_max_frac_match>;
@@ -358,6 +373,11 @@ class JetJES
     // the same vs the calibrated cone pT, and the closure of the calibration on the jets
     std::array<CentArray<TH2>, m_radii.size()> h2ConeLeadSumPtCalib{};
     std::array<TH1 *, m_radii.size()> hJesClosure{};
+    // [radius], cone QA
+    std::array<TH2 *, m_radii.size()> h2ConeEtaPhi{};
+    std::array<TH2 *, m_radii.size()> h2ConeCutsCent{};
+    std::array<TH2 *, m_radii.size()> h2ConeSubPtCent{};
+    std::array<TH2 *, m_radii.size()> h2ConeBkgPtCent{};
     // [ue][radius]
     std::array<std::array<ResponseHistSet, m_radii.size()>, m_max_ue> resp{};
   };
@@ -383,6 +403,8 @@ class JetJES
   struct ConeData
   {
     double eta{0};          // NOLINT(misc-non-private-member-variables-in-classes)
+    double phi{0};          // NOLINT(misc-non-private-member-variables-in-classes), in [0, 2 pi)
+    double pt_unsub{0};     // NOLINT(misc-non-private-member-variables-in-classes), scalar sum before the UE subtraction
     double pt{0};           // NOLINT(misc-non-private-member-variables-in-classes), scalar sum, signed
     double pt_vec{0};       // NOLINT(misc-non-private-member-variables-in-classes), vector sum, as the jets
     double energy{0};       // NOLINT(misc-non-private-member-variables-in-classes)
@@ -729,6 +751,8 @@ void JetJES::setup_chain()
     {
       ConeData &cone = ed.cone[ir];
       set_branch(std::format("rcone_{}_eta", r), &cone.eta);
+      set_branch(std::format("rcone_{}_phi", r), &cone.phi);
+      set_branch(std::format("rcone_{}_pt", r), &cone.pt_unsub);
       set_branch(std::format("rcone_{}_sub1_pt", r), &cone.pt);
       set_branch(std::format("rcone_{}_sub1_pt_vec", r), &cone.pt_vec);
       set_branch(std::format("rcone_{}_sub1_energy", r), &cone.energy);
@@ -1074,6 +1098,24 @@ void JetJES::init_hists()
       m_hists1D[name]->GetXaxis()->SetBinLabel(1, "Checked");
       m_hists1D[name]->GetXaxis()->SetBinLabel(2, "Disagree with p_{T}^{calib}");
       m_hists.hJesClosure[ir] = m_hists1D[name].get();
+
+      const std::string label = std::format("Random cones, R = {:.1f}", rc.radius);
+      const std::string cent_label = std::format("{}, |#eta| < {}; Centrality [%]", label, rc.eta_max);
+      auto book_qa = [&](const std::string &stem, const std::string &title, int nx, double xlo, double xhi, int ny, double ylo, double yhi)
+      {
+        const std::string qa_name = std::format("{}_{}", stem, r);
+        m_hists2D[qa_name] = std::make_unique<TH2F>(qa_name.c_str(), title.c_str(), nx, xlo, xhi, ny, ylo, yhi);
+        return m_hists2D[qa_name].get();
+      };
+      constexpr int n_cuts = static_cast<int>(m_cone_cuts.size());
+      m_hists.h2ConeEtaPhi[ir] = book_qa("h2ConeEtaPhi", label + "; #eta; #phi", m_bins_cone_eta, -m_cone_eta_axis, m_cone_eta_axis, m_bins_cone_phi, 0, 2 * std::numbers::pi);
+      m_hists.h2ConeCutsCent[ir] = book_qa("h2ConeCutsCent", label + "; Centrality [%]; ", m_bins_cone_cent, m_cone_cent_low, m_cone_cent_high, n_cuts, 0, n_cuts);
+      for (int i = 0; i < n_cuts; ++i)
+      {
+        m_hists.h2ConeCutsCent[ir]->GetYaxis()->SetBinLabel(i + 1, m_cone_cuts[static_cast<size_t>(i)]);
+      }
+      m_hists.h2ConeSubPtCent[ir] = book_qa("h2ConeSubPtCent", cent_label + "; p_{T}^{cone, raw} [GeV]", m_bins_cone_cent, m_cone_cent_low, m_cone_cent_high, m_bins_cone_pt, m_cone_pt_low, m_cone_pt_high);
+      m_hists.h2ConeBkgPtCent[ir] = book_qa("h2ConeBkgPtCent", cent_label + "; Subtracted UE p_{T} [GeV]", m_bins_cone_cent, m_cone_cent_low, m_cone_cent_high, m_bins_cone_bkg, 0, m_cone_bkg_high);
     }
 
     // event plane angle (OVERLAY trees with psi2): fiducial truth jets, eta inclusive
@@ -1507,10 +1549,16 @@ void JetJES::fill_cones(size_t icent)
   for (size_t ir = 0; m_has_cone && ir < m_radii.size(); ++ir)
   {
     const ConeData &cone = m_event_data.cone[ir];
+    const double cent = m_event_data.centrality;
+    m_hists.h2ConeEtaPhi[ir]->Fill(cone.eta, cone.phi);
+    m_hists.h2ConeCutsCent[ir]->Fill(cent, 0);
     if (std::abs(cone.eta) >= m_radii[ir].eta_max)
     {
       continue;
     }
+    m_hists.h2ConeCutsCent[ir]->Fill(cent, 1);
+    m_hists.h2ConeSubPtCent[ir]->Fill(cent, cone.pt);
+    m_hists.h2ConeBkgPtCent[ir]->Fill(cent, cone.pt_unsub - cone.pt);
     const double lead_sum = std::isfinite(cone.lead_sum_pt) ? cone.lead_sum_pt : m_lead_tower_none;
     m_hists.h2ConeLeadSumPt[ir][icent]->Fill(cone.pt, lead_sum);
     // the energy cut of the jets; the calibration is only defined for pT > 0
@@ -1518,6 +1566,11 @@ void JetJES::fill_cones(size_t icent)
     {
       const float calib = m_jes.calib(ir, static_cast<float>(cone.pt_vec), static_cast<float>(m_event_data.zvtx), static_cast<float>(cone.eta));
       m_hists.h2ConeLeadSumPtCalib[ir][icent]->Fill(calib, lead_sum);
+      m_hists.h2ConeCutsCent[ir]->Fill(cent, 2);
+      if (calib >= m_lead_jet_pt_low)
+      {
+        m_hists.h2ConeCutsCent[ir]->Fill(cent, 3);
+      }
     }
   }
 }
