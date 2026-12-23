@@ -8,7 +8,7 @@ Outputs, under --output-dir (<r> = r02, r03):
                          z vertex before the cuts (|z| < 150 cm) and centrality after them
   Q2_truth_windows.png   leading truth-jet pT (R = 0.4) of each weighted pT-hat sample, before (dashed) and in its window, and the
                          sum; below, the ratio of neighbouring samples before the windows, 1 where they can be joined
-  Q3_jet_pt_<r>.png      reco jet pT of the jets used in D7 to D10, one panel per centrality class
+  Q3_jet_pt_<r>.png      reco pT of the jets and random cones used in D7 to D10, one panel per centrality class
   Q4_matching.png        matching efficiency vs truth pT, and Delta R to the closest free reco jet before the matching cut
   Q5_lead_vs_jet_pt_<r>.png  leading summed tower pT vs jet pT, each jet pT bin normalized to 1, with the mean
   Q6_random_cones.png    random cones of the MB HIJING events, one row per R: position, share and number left after each cut,
@@ -233,12 +233,21 @@ def plot_jet_pt(samples, r, out, pdf):
         for key, sample in samples.items():
             spec = lead_vs_pt(sample, r, c).sum(2)[:, :50]      # to 60 GeV
             steps(ax, pt_edges[:51:2], rebin(spec, 2), spec[0].sum(), color=COLOR[key], label=MC_LABEL[key])
+        # the random cones in the same bins, as points: too few for a readable step line
+        cone = samples["fake"].cent_sum(f"h2ConeLeadSumPtCalib_{r}_{{tag}}", c).sum(2)[:, :50]
+        v, var = rebin(cone, 2) / cone[0].sum() / 2
+        ok = v > 0
+        ax.errorbar((pt_edges[:50:2] + 1)[ok], v[ok], np.sqrt(var[ok] / cone[0].sum() / 2), color=COLOR["cone"],
+                    fmt=MC_MARKER["cone"], ms=11, mfc="none", mew=2, elinewidth=1.5, label=MC_LABEL["cone"])
+        n15 = {"cones": cone[0], "MB HIJING jets": lead_vs_pt(samples["fake"], r, c).sum(2)[0]}
+        print(f"Jet pT {r} {c[0]}-{c[1]}%, share above 15 GeV: " + ", ".join(
+            f"{k} {n[5:].sum() / n.sum():.4f} +- {np.sqrt(n[5:].sum() * n[:5].sum() / n.sum()) / n.sum():.4f} (of {n.sum():.0f})" for k, n in n15.items()))
         ax.set_yscale("log")
         ax.set_xlim(10, 60)
         ax.set_xticks(range(10, 60, 10))
         ax.set_ylim(1e-7, 2)
         ax.set_title(f"HIJING: {c[0]}–{c[1]}%", fontsize=FS + 3, pad=10)
-        style(ax, r"Calib. reco jet $p_{T}$ [GeV]")
+        style(ax, r"Calib. reco jet or cone $p_{T}$ [GeV]")
     axes[0].set_ylabel(r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}$ [GeV$^{-1}$]", fontsize=FS + 1)
     info_column(fig, axes[0], 0.803, r, r"Calib. jet $p_{T} \geq 10$ GeV", FS)
     save_fig(fig, out / f"Q3_jet_pt_{r}.png", pdf, dpi=130)
