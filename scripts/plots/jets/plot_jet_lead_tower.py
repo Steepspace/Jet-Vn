@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Leading summed tower (EMCal + IHCal + OHCal at the same 0.1 x 0.1 position) of real and fake jets in MC
 (tasks/jet-leading-tower.md), from the leading-tower hists of the Jet-JES productions of PYTHIA8 p+p, PYTHIA8 embedded in
-HIJING (matched jets of both) and minimum-bias HIJING (every jet, HIJING's own minijets included). Jets: iterative UE, no
+HIJING (matched jets of both) and minimum-bias HIJING (every jet, HIJING's own minijets included), and of random cones in the
+same minimum-bias HIJING events, calibrated and cut like the jets (Jet-JES, h2ConeLeadSumPtCalib). Jets: iterative UE, no
 flow. The samples are weighted as in plot_jet_jes_overlay.py. Errors are statistical. The QA behind these plots is in
 plot_jet_lead_tower_qa.py.
 
@@ -13,6 +14,7 @@ Outputs, under --output-dir (<r> = r02, r03; p+p is the same in every centrality
                                              at least MIN_MB_GRID MB HIJING jets in some class
   efficiency/D9_remaining_<r>_pt_ge10.png    share of the jets left vs the cut on the summed tower, all jets with pT >= 10 GeV
   efficiency/D10_remaining_grid_<r>.png      the same per pT slice and centrality class, slices as in D8
+The cones are drawn in the panels with at least MIN_CONES of them; D8 and D10 give their number in every panel.
 """
 
 import argparse
@@ -34,7 +36,7 @@ from plot_jet_jes_overlay import load_weights, parse_sample_list, MODES, XSEC_WI
 BASE = Path("/sphenix/user/anarde/sEPD-Study")
 EMB_LIST = BASE / "jetAna_JES/12-21-26-Run-31-HIJING/test.list"
 EMB_GEN_LIST = BASE / "f4a_bkgsub_mc/12-21-26-hijing/test.list"
-MB_LIST = BASE / "jetAna_JES/12-21-26-Run-31-HIJING-MB/test.list"
+MB_LIST = BASE / "jetAna_JES/12-22-26-Run-31-HIJING-MB/test.list"
 PP_LIST = BASE / "jetAna_JES/12-21-26-Run-28-MC/test.list"
 PP_GEN_LIST = BASE / "f4a_bkgsub_mc/12-21-26-pythia/test.list"
 OUTPUT_DIR = BASE / "plots/Jet-Ana/jet_lead_tower"
@@ -44,14 +46,16 @@ CENT20 = ((0, 20), (20, 40), (40, 60))
 INTEGRATED = (10, 100)                                      # calibrated reco pT [GeV] of D7 and D9, from the tree cut
 GRID_WINDOWS = ((10, 15), (15, 20), (20, 25), (25, 30), (30, 40))   # pT slices of D8 and D10
 MIN_MB_GRID = 100                                           # MB HIJING jets in some class for a pT slice to get a row in D8 and D10
+MIN_CONES = 10                                              # random cones needed to draw them in a panel
 PT_LO = 10                                                  # GeV, start of the jet pT axis, 1 GeV bins
 T_BIN = 0.1                                                 # GeV, leading-tower axis of Jet-JES
 T_MAX = 8.0                                                 # GeV, last cut of D9 and D10
 TARGET_EFF = 0.95                                           # real-jet efficiency aimed for, the line in D9 and D10
 
-COLOR = {"real": "#2166ac", "fake": "#d6604d", "pp": "#4d9221"}
-MC_LABEL = {"pp": "PYTHIA8 p+p (matched jets)", "real": "PYTHIA8 + HIJING (matched jets)", "fake": "Min. bias HIJING (all jets)"}
-MC_MARKER = {"pp": "s", "real": "o", "fake": "^"}
+COLOR = {"real": "#2166ac", "fake": "#d6604d", "pp": "#4d9221", "cone": "#762a83"}
+MC_LABEL = {"pp": "PYTHIA8 p+p (matched jets)", "real": "PYTHIA8 + HIJING (matched jets)", "fake": "Min. bias HIJING (all jets)",
+            "cone": "Min. bias HIJING (random cones)"}
+MC_MARKER = {"pp": "s", "real": "o", "fake": "^", "cone": "D"}
 FAKE_TEXT = "#7f1d1d"                                       # MB HIJING text in D8 and D10, darker than its points
 # Applied in Fun4All_HIJING_JES.C, Fun4All_PP_JES.C (EventQA) and Jet-JES.C; no trigger, Calo-MBD or flow cut in these samples
 EVENT_CUTS = (r"$\bf{Event\ cuts}$", r"All: $|z_{\mathrm{vtx}}| < 10$ cm", "HIJING: minimum bias,", "    centrality 0–60%",
@@ -72,8 +76,8 @@ def window_sum(h, lo, hi):
     return np.stack([h.values(flow=True)[sel].sum(0), h.variances(flow=True)[sel].sum(0)])
 
 
-def load_jes(files, weights, ue_match, cents):
-    """Weighted sum over the samples. cents: {class: [Jet-JES class tags]}. Returns {(r, class, window): (values, variances)}."""
+def load_jes(files, weights, pattern, cents):
+    """Weighted sum over the samples of the hists pattern ({r}, {tag}). cents: {class: [Jet-JES class tags]}. Returns {(r, class, window): (values, variances)}."""
     out = {}
     for sample, path in files.items():
         w = np.array([[weights[sample]], [weights[sample] ** 2]])
@@ -81,7 +85,7 @@ def load_jes(files, weights, ue_match, cents):
             for r in RADII:
                 for c, tags in cents.items():
                     for tag in tags:
-                        h = f[f"h2LeadSumPt_{r}_{ue_match}_{tag}"]
+                        h = f[pattern.format(r=r, tag=tag)]
                         for win in GRID_WINDOWS + (INTEGRATED,):
                             out[r, c, win] = out.get((r, c, win), 0) + window_sum(h, *win) * w
     return out
@@ -123,6 +127,23 @@ def draw_spectra(ax, specs):
     return top
 
 
+def short(n):
+    """Count with three significant figures: 327049 -> 327k, 2007 -> 2.01k; exact below 1000."""
+    n = float(f"{n:.3g}") if n >= 1000 else n
+    for scale, unit in ((1e6, "M"), (1e3, "k")):
+        if n >= scale:
+            v = n / scale
+            return f"{v:.{2 if v < 10 else 1 if v < 100 else 0}f}{unit}"
+    return f"{n:.0f}"
+
+
+def add_cones(specs, cone, key):
+    """The random cones of a panel, if there are enough of them."""
+    if cone[key][0].sum() >= MIN_CONES:
+        specs["cone"] = cone[key]
+    return specs
+
+
 def info_column(fig, ax, x, r, pt_text, fs):
     """Jet info, legend (entries of ax) and event cuts of the MC summed-tower figures, stacked from the top of ax at figure x."""
     radius, eta = RADII[r]
@@ -139,7 +160,7 @@ def info_column(fig, ax, x, r, pt_text, fs):
     fig.text(x, below(legend, 1.2), "\n".join(EVENT_CUTS), ha="left", va="top", fontsize=fs - 1, linespacing=1.4)
 
 
-def plot_spectra_integrated(emb, mb, pp, r, out, pdf):
+def plot_spectra_integrated(emb, mb, cone, pp, r, out, pdf):
     """All jets from INTEGRATED[0], summed tower, MC only: one panel per centrality class (p+p is the same in each)."""
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, len(CENT20), figsize=(29, 8.6), sharey=True)
@@ -147,7 +168,7 @@ def plot_spectra_integrated(emb, mb, pp, r, out, pdf):
     top = 0
     for ax, c in zip(axes, CENT20):
         k = (r, c, INTEGRATED)
-        top = max(top, draw_spectra(ax, {"pp": pp[(r, "pp", INTEGRATED)], "real": emb[k], "fake": mb[k]}))
+        top = max(top, draw_spectra(ax, add_cones({"pp": pp[(r, "pp", INTEGRATED)], "real": emb[k], "fake": mb[k]}, cone, k)))
         ax.text(0.96, 0.95, f"HIJING: {c[0]}–{c[1]}%", transform=ax.transAxes, ha="right", va="top", fontsize=FS + 2)
         ax.set_xlim(0, 12)
         ax.set_xlabel(r"Leading tower $p_{T}$ (EMCal + IHCal + OHCal) [GeV]", fontsize=FS + 1)
@@ -165,7 +186,7 @@ def grid_rows(mb, r):
     return n_mb, [win for win in GRID_WINDOWS if any(n_mb[c, win] >= MIN_MB_GRID for c in CENT20)]
 
 
-def plot_grid(emb, mb, pp, r, draw, headroom, ylabel, xlabel, sharey, path, pdf):
+def plot_grid(emb, mb, cone, pp, r, draw, headroom, ylabel, xlabel, sharey, path, pdf):
     """Summed tower, MC only: pT slices (rows, from grid_rows) x centrality classes (columns), with draw(ax, specs) returning the
     highest value of a panel. The panel text sits in the headroom above the data, the rest in a column on the right."""
     n_mb, rows = grid_rows(mb, r)
@@ -180,9 +201,11 @@ def plot_grid(emb, mb, pp, r, draw, headroom, ylabel, xlabel, sharey, path, pdf)
             specs = {"pp": pp[(r, "pp", win)], "real": emb[k]}
             if n > 0:
                 specs["fake"] = mb[k]
+            add_cones(specs, cone, k)
             top = max(top, draw(ax, specs))
             ax.text(0.96, 0.96, rf"Jet $p_{{T}}$: {win[0]}–{win[1]} GeV", transform=ax.transAxes, ha="right", va="top", fontsize=FS_GRID)
-            ax.text(0.96, 0.86, f"MB HIJING: {n:,} jets", transform=ax.transAxes, ha="right", va="top", fontsize=FS_GRID - 2, color=FAKE_TEXT)
+            ax.text(0.96, 0.86, f"MB HIJING: {short(n)} jets", transform=ax.transAxes, ha="right", va="top", fontsize=FS_GRID - 2, color=FAKE_TEXT)
+            ax.text(0.96, 0.77, f"Random cones: {short(cone[k][0].sum())}", transform=ax.transAxes, ha="right", va="top", fontsize=FS_GRID - 2, color=COLOR["cone"])
             ax.tick_params(labelsize=FS_GRID - 4)
         row[0].set_ylim(0, headroom * top)
         row[0].set_ylabel(ylabel, fontsize=FS_GRID - 1)
@@ -195,12 +218,12 @@ def plot_grid(emb, mb, pp, r, draw, headroom, ylabel, xlabel, sharey, path, pdf)
     plt.close(fig)
 
 
-def plot_spectra_grid(emb, mb, pp, r, out, pdf):
+def plot_spectra_grid(emb, mb, cone, pp, r, out, pdf):
     def draw(ax, specs):
         ax.set_xlim(0, 14)
         ax.set_xticks(range(0, 13, 2))
         return draw_spectra(ax, specs)
-    plot_grid(emb, mb, pp, r, draw, 1.4, r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}$ [GeV$^{-1}$]", r"Leading summed tower $p_{T}$ [GeV]", "row",
+    plot_grid(emb, mb, cone, pp, r, draw, 1.55, r"(1/$N_{\mathrm{jet}}$) $dN/dp_{T}$ [GeV$^{-1}$]", r"Leading summed tower $p_{T}$ [GeV]", "row",
               out / f"spectra/D8_lead_sum_grid_{r}.png", pdf)
 
 
@@ -209,7 +232,8 @@ def draw_remaining(ax, specs):
     bins = np.arange(0, round(T_MAX / T_BIN) + 1, round(REMAIN_STEP / T_BIN))
     for s, spec in specs.items():
         e, d = efficiency(spec)
-        ax.errorbar(bins * T_BIN, e[bins], d[bins], color=COLOR[s], fmt=MC_MARKER[s], ms=9, elinewidth=1.5, label=MC_LABEL[s])
+        marker = {"ms": 12, "mfc": "none", "mew": 2} if s == "cone" else {"ms": 9}      # open, so that MB HIJING stays visible
+        ax.errorbar(bins * T_BIN, e[bins], d[bins], color=COLOR[s], fmt=MC_MARKER[s], elinewidth=1.5, label=MC_LABEL[s], **marker)
     ax.axhline(TARGET_EFF, color="gray", lw=1.3, ls=":", label=f"{100 * TARGET_EFF:.0f}%")
     ax.set_xlim(-0.2, T_MAX + 0.2)
     ax.set_ylim(0, 1.05)
@@ -217,14 +241,15 @@ def draw_remaining(ax, specs):
     ax.tick_params(labelsize=FS)
 
 
-def plot_remaining(emb, mb, pp, r, out, pdf):
+def plot_remaining(emb, mb, cone, pp, r, out, pdf):
     """Share of the jets from INTEGRATED[0] left vs the cut on the summed tower, MC only: one panel per centrality class (p+p is the
     same in each)."""
     hep.style.use("ATLAS")
     fig, axes = plt.subplots(1, len(CENT20), figsize=(29, 8.6), sharey=True)
     fig.subplots_adjust(left=0.045, right=0.79, top=0.92, bottom=0.13, wspace=0.05)
     for ax, c in zip(axes, CENT20):
-        draw_remaining(ax, {"pp": pp[(r, "pp", INTEGRATED)], "real": emb[(r, c, INTEGRATED)], "fake": mb[(r, c, INTEGRATED)]})
+        k = (r, c, INTEGRATED)
+        draw_remaining(ax, add_cones({"pp": pp[(r, "pp", INTEGRATED)], "real": emb[k], "fake": mb[k]}, cone, k))
         ax.set_title(f"HIJING: {c[0]}–{c[1]}%", fontsize=FS + 3, pad=10)
         ax.set_xlabel(r"Leading tower $p_{T}$ cut (EMCal + IHCal + OHCal) [GeV]", fontsize=FS + 1)
     axes[0].set_ylabel("Fraction of jets remaining", fontsize=FS + 3)
@@ -233,11 +258,11 @@ def plot_remaining(emb, mb, pp, r, out, pdf):
     plt.close(fig)
 
 
-def plot_remaining_grid(emb, mb, pp, r, out, pdf):
+def plot_remaining_grid(emb, mb, cone, pp, r, out, pdf):
     def draw(ax, specs):
         draw_remaining(ax, specs)
         return 1.0
-    plot_grid(emb, mb, pp, r, draw, 1.36, "Fraction of jets remaining", r"Leading summed tower $p_{T}$ cut [GeV]", True,
+    plot_grid(emb, mb, cone, pp, r, draw, 1.48, "Fraction of jets remaining", r"Leading summed tower $p_{T}$ cut [GeV]", True,
               out / f"efficiency/D10_remaining_grid_{r}.png", pdf)
 
 
@@ -257,12 +282,14 @@ def main():
     emb_files, pp_files = parse_sample_list(args.emb_list), parse_sample_list(args.pp_list)
     emb_w = load_weights(parse_sample_list(args.emb_gen_list), emb_files, "wiki", XSEC_WIKI_RUN31, MODES["hijing"]["norm"])
     pp_w = load_weights(parse_sample_list(args.pp_gen_list), pp_files, "wiki", XSEC_WIKI_RUN28, {})
-    emb = load_jes(emb_files, emb_w, "iternf_matched", cents)
-    pp = load_jes(pp_files, pp_w, "iternf_matched", {"pp": ["cent_0_100"]})
-    mb = load_jes({"MB": args.mb_list.read_text().split()[0]}, {"MB": 1.0}, "iternf_incl", cents)
+    emb = load_jes(emb_files, emb_w, "h2LeadSumPt_{r}_iternf_matched_{tag}", cents)
+    pp = load_jes(pp_files, pp_w, "h2LeadSumPt_{r}_iternf_matched_{tag}", {"pp": ["cent_0_100"]})
+    mb_files = {"MB": args.mb_list.read_text().split()[0]}
+    mb = load_jes(mb_files, {"MB": 1.0}, "h2LeadSumPt_{r}_iternf_incl_{tag}", cents)
+    cone = load_jes(mb_files, {"MB": 1.0}, "h2ConeLeadSumPtCalib_{r}_{tag}", cents)
 
     with ProcessPoolExecutor(args.jobs) as pool:
-        tasks = [pool.submit(plot, emb, mb, pp, r, args.output_dir, args.pdf) for r in RADII
+        tasks = [pool.submit(plot, emb, mb, cone, pp, r, args.output_dir, args.pdf) for r in RADII
                  for plot in (plot_spectra_integrated, plot_spectra_grid, plot_remaining, plot_remaining_grid)]
         for task in tasks:
             task.result()

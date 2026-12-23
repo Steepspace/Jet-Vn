@@ -4,13 +4,15 @@ samples: PYTHIA8 p+p, PYTHIA8 embedded in HIJING and minimum-bias HIJING. Everyt
 hists of the productions; the pT-hat samples are added with the weights of plot_jet_lead_tower.py. Jets: iterative UE, no flow.
 
 Outputs, under --output-dir (<r> = r02, r03):
-  Q1_events.png          share of the generated events left after each event cut, z vertex before the cuts (|z| < 150 cm) and
-                         centrality after them
+  Q1_events.png          events left after each event cut, as a share of the generated ones and counted (not weighted),
+                         z vertex before the cuts (|z| < 150 cm) and centrality after them
   Q2_truth_windows.png   leading truth-jet pT (R = 0.4) of each weighted pT-hat sample, before (dashed) and in its window, and the
                          sum; below, the ratio of neighbouring samples before the windows, 1 where they can be joined
   Q3_jet_pt_<r>.png      reco jet pT of the jets used in D7 to D10, one panel per centrality class
   Q4_matching.png        matching efficiency vs truth pT, and Delta R to the closest free reco jet before the matching cut
   Q5_lead_vs_jet_pt_<r>.png  leading summed tower pT vs jet pT, each jet pT bin normalized to 1, with the mean
+  Q6_random_cones.png    random cones of the MB HIJING events, one row per R: position, share and number left after each cut,
+                         subtracted cone pT and subtracted UE pT, per centrality class
 """
 
 import argparse
@@ -30,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plot_jet_bkgsub_compare import save_fig                                                              # noqa: E402
 from plot_jet_jes_overlay import load_weights, parse_sample_list, MODES, XSEC_WIKI_RUN28, XSEC_WIKI_RUN31  # noqa: E402
 from plot_jet_lead_tower import (BASE, CENT20, COLOR, EMB_GEN_LIST, EMB_LIST, EVENT_CUTS, FS_ROW as FS, MB_LIST, MC_LABEL, MC_MARKER,  # noqa: E402
-                                 PP_GEN_LIST, PP_LIST, RADII, UE_LABEL, info_column)
+                                 PP_GEN_LIST, PP_LIST, RADII, UE_LABEL, info_column, short)
 
 MB_GEN_LIST = BASE / "f4a_bkgsub_mc/12-21-26-hijing-mb/test.list"
 OUTPUT_DIR = BASE / "plots/Jet-Ana/jet_lead_tower/qa"
@@ -103,9 +105,21 @@ def column(fig, x, y, lines):
 # Figures
 # ---------------------------------------------------------------------------------------------------------------------
 
+def bar_labels(ax, x, shares, counts, color="white"):
+    """Count of each bar (three significant figures) upright inside it, its share on top (not for the first step, which is 1); both on top of a low bar."""
+    for k, (xk, v, n) in enumerate(zip(x, shares, counts)):
+        share = f"{v:.2f}" if v > 0.05 else f"{100 * v:.2g}%"
+        if v > 0.35:
+            ax.text(xk, 0.02, short(n), ha="center", va="bottom", rotation=90, fontsize=FS - 4, color=color)
+            if k > 0:
+                ax.text(xk, v + 0.01, share, ha="center", va="bottom", fontsize=FS - 6)
+        else:
+            ax.text(xk, v + 0.015, f"{short(n)} ({share})", ha="center", va="bottom", rotation=90, fontsize=FS - 4)
+
+
 def cut_flow(sample, key):
-    """{step: share of the generated events}, weighted over the pT-hat samples."""
-    n = {}
+    """{step: (share of the generated events, weighted over the pT-hat samples; events, not weighted)}."""
+    n, events = {}, {}
     for s, w in sample.weights.items():
         for files, names in ((sample.gen_files, {"All": "Generated", "Has Z": "Has vertex", "|z| < 10 cm": "z", "MB": "MB"}),
                              (sample.files, {"Centrality 0-60%": "Cent", "Lead": "Window"})):
@@ -114,7 +128,8 @@ def cut_flow(sample, key):
                 name = names.get("Lead" if label.startswith("Lead") else label)
                 if name and not (files is sample.files and label == "All") and not (key == "pp" and name == "MB"):
                     n[name] = n.get(name, 0) + w * v
-    return {k: v / n["Generated"] for k, v in n.items()}
+                    events[name] = events.get(name, 0) + v
+    return {k: (v / n["Generated"], events[k]) for k, v in n.items()}
 
 
 def plot_events(samples, out, pdf):
@@ -125,10 +140,11 @@ def plot_events(samples, out, pdf):
               "Window": "Truth\nwindow"}
     for i, (key, sample) in enumerate(samples.items()):
         flow = cut_flow(sample, key)
-        print(f"Events left, {MC_LABEL[key]}: " + ", ".join(f"{k} {v:.4f}" for k, v in flow.items()))
+        print(f"Events left, {MC_LABEL[key]}: " + ", ".join(f"{k} {v:.4f} ({n:,.0f})" for k, (v, n) in flow.items()))
         x = [list(labels).index(k) + 0.27 * (i - 1) for k in flow]
-        bars = axes[0].bar(x, list(flow.values()), width=0.25, color=COLOR[key], label=MC_LABEL[key].split(" (")[0])
-        axes[0].bar_label(bars, ["" if k == "Generated" else f"{v:.2f}" for k, v in flow.items()], fontsize=FS - 6, padding=2)
+        shares, counts = zip(*flow.values())
+        axes[0].bar(x, shares, width=0.25, color=COLOR[key], label=MC_LABEL[key].split(" (")[0])
+        bar_labels(axes[0], x, shares, counts)
 
         z = rebin(sample.hist("hVtxZ", gen=True), 10)
         steps(axes[1], sample.edges("hVtxZ", gen=True)[::10], z, z[0].sum(), color=COLOR[key], ls="--" if key == "fake" else "-")
@@ -140,7 +156,7 @@ def plot_events(samples, out, pdf):
     axes[0].minorticks_off()
     axes[0].set_ylim(0, 1.12)
     style(axes[0], "", "Fraction of generated events")
-    axes[0].tick_params(axis="x", labelsize=FS - 4)
+    axes[0].tick_params(axis="x", labelsize=FS - 4, length=0)
     for z in (-10, 10):
         axes[1].axvline(z, color="gray", ls="--", lw=1.5)
     axes[1].set_xlim(-150, 150)
@@ -323,6 +339,70 @@ def plot_lead_vs_jet_pt(samples, r, out, pdf):
     plt.close(fig)
 
 
+def plot_cones(samples, out, pdf):
+    hep.style.use("ATLAS")
+    mb = samples["fake"]
+    fig, axes = plt.subplots(2, 4, figsize=(34, 17))
+    fig.subplots_adjust(left=0.035, right=0.985, top=0.95, bottom=0.07, wspace=0.24, hspace=0.24)
+    cut_names = ("All", r"$|\eta|$ cut", r"$E > 0$", r"$p_{T}^{\mathrm{calib}}$" "\n" r"$\geq 10$ GeV")
+    for row, (r, (radius, eta_max)) in zip(axes, RADII.items()):
+        name = f"h2ConeEtaPhi_{r}"
+        x, y, n = mb.edges(name), mb.edges(name, 1), mb.hist(name)[0]
+        mesh = row[0].pcolormesh(x[::2], y[::4], n.reshape(len(x) // 2, 2, len(y) // 4, 4).sum((1, 3)).T, cmap="viridis", vmin=0, rasterized=True)
+        bar = fig.colorbar(mesh, ax=row[0], pad=0.02)
+        bar.set_label("Cones", fontsize=FS)
+        bar.ax.tick_params(labelsize=FS - 4)
+        for v in (-eta_max, eta_max):
+            row[0].plot((v, v), (0, y[-1]), color="white", ls="--", lw=3)
+        row[0].set_xlim(-1.1, 1.1)
+        row[0].set_ylim(0, y[-1])
+        style(row[0], rf"Cone $\eta$ (dashed: jet $|\eta| < {eta_max:g}$)", r"Cone $\phi$ [rad]")
+        inside = n[np.abs(0.5 * (x[1:] + x[:-1])) < 0.8].sum(0)
+        chi2 = ((inside - inside.mean()) ** 2 / inside.mean()).sum()
+        n_eta = n.sum(1)[np.abs(0.5 * (x[1:] + x[:-1])) < 0.8]
+        chi2_eta = ((n_eta - n_eta.mean()) ** 2 / n_eta.mean()).sum()
+        print(f"Cones {r}: flat within |eta| < 0.8, chi2 / ndf = {chi2:.0f} / {len(inside) - 1} in phi, {chi2_eta:.0f} / {len(n_eta) - 1} in eta")
+
+        for i, c in enumerate(CENT20):
+            label, color = f"{c[0]}–{c[1]}%", CENT_COLOR[c]
+            sel = slice(*c)                                     # 1 % bins from 0
+            cuts = mb.hist(f"h2ConeCutsCent_{r}")[0][sel].sum(0)
+            x_bar = np.arange(len(cuts)) + 0.27 * (i - 1)
+            row[1].bar(x_bar, cuts / cuts[0], width=0.25, color=color, label=label)
+            bar_labels(row[1], x_bar, cuts / cuts[0], cuts, "black" if c == (20, 40) else "white")   # the pale bars
+
+            name = f"h2ConeSubPtCent_{r}"
+            pt, edges = mb.hist(name)[:, sel].sum(1), mb.edges(name, 1)
+            mid = 0.5 * (edges[1:] + edges[:-1])
+            mean = np.average(mid, weights=pt[0])
+            rms = np.sqrt(np.average((mid - mean) ** 2, weights=pt[0]))
+            steps(row[2], edges, pt, pt[0].sum(), color=color, label=f"{label}: mean {mean:.2f}, RMS {rms:.2f} GeV")
+
+            name = f"h2ConeBkgPtCent_{r}"
+            bkg, edges = mb.hist(name)[:, sel].sum(1), mb.edges(name, 1)
+            mean_bkg = np.average(0.5 * (edges[1:] + edges[:-1]), weights=bkg[0])
+            steps(row[3], edges, bkg, bkg[0].sum(), color=color, label=f"{label}: mean {mean_bkg:.1f} GeV")
+            print(f"Cones {r} {label}: {cuts.astype(int).tolist()}, subtracted pT mean {mean:.3f} RMS {rms:.3f} GeV, UE pT {mean_bkg:.2f} GeV")
+        row[1].set_xticks(range(len(cut_names)), cut_names)
+        row[1].minorticks_off()
+        row[1].set_ylim(0, 1.5)
+        row[1].legend(loc="upper right", fontsize=FS - 1, frameon=False, title=rf"MB HIJING, $R = {radius:g}$", title_fontsize=FS)
+        style(row[1], "", "Fraction of cones left")
+        row[1].tick_params(axis="x", length=0)                  # a tick would look like a minus sign before the numbers
+        row[2].set_yscale("log")
+        row[2].set_xlim(-20, 30)
+        row[2].set_ylim(1e-6, 50)
+        row[2].legend(loc="upper right", fontsize=FS - 2, frameon=False, handlelength=1.2)
+        style(row[2], r"Subtracted cone $p_{T}$ (no JES) [GeV]", r"(1/$N$) $dN/dp_{T}$ [GeV$^{-1}$]")
+        row[3].set_yscale("log")
+        row[3].set_xlim(0, 20 if radius < 0.25 else 40)
+        row[3].set_ylim(1e-5, 50)
+        row[3].legend(loc="upper right", fontsize=FS - 2, frameon=False, handlelength=1.2)
+        style(row[3], r"Subtracted UE $p_{T}$ [GeV]", r"(1/$N$) $dN/dp_{T}$ [GeV$^{-1}$]")
+    save_fig(fig, out / "Q6_random_cones.png", pdf, dpi=110)
+    plt.close(fig)
+
+
 def load_samples(args):
     """Opens the files; called in each process, since open files cannot be sent to one."""
     cents = {c: [f"cent_{lo}_{lo + 10}" for lo in range(*c, 10)] for c in CENT20}
@@ -352,7 +432,7 @@ def main():
     p.add_argument("--pdf", action="store_true", help="Also write PDFs")
     args = p.parse_args()
 
-    figures = [(plot_events, ()), (plot_truth_windows, ()), (plot_matching, ())]
+    figures = [(plot_events, ()), (plot_truth_windows, ()), (plot_matching, ()), (plot_cones, ())]
     figures += [(func, (r,)) for func in (plot_jet_pt, plot_lead_vs_jet_pt) for r in RADII]
     with ProcessPoolExecutor(args.jobs) as pool:
         for task in [pool.submit(run, args, func, extra) for func, extra in figures]:
