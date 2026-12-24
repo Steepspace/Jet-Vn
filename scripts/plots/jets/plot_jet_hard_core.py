@@ -9,6 +9,7 @@ as in plot_jet_lead_tower.py. Errors are statistical.
 Outputs, under --output-dir (<r> = r02, r03; rows: calibrated jet pT slices, columns: centrality classes):
   efficiency/H1_example_r02.png             one panel of H1 (EXAMPLE) to explain it: only the leading tower and S(T_SHOW), with
                                             the cut value at each point
+  efficiency/H1_two_variables_<r>.png       H1 with only the leading tower and S(T_SHOW), as the step from the example to H1
   efficiency/H1_fake_vs_real_sum_<r>.png    share of MB HIJING jets kept vs share of real jets kept, for a cut on the leading
                                             tower and on S(T), T = 1, 1.5, 2, 3 GeV. One point per cut value: every 1 GeV (2 GeV
                                             in high_pt), from T on for S(T) (the loosest cut, one tower >= T)
@@ -93,9 +94,9 @@ def var_label(kind, tag):
     return "Leading tower" if tag == LEAD else rf"{KINDS[kind]}, towers $\geq {THRESHOLDS[tag]:g}$ GeV"
 
 
-def curves(kind):
+def curves(kind, tags=tuple(THRESHOLDS)):
     """(variable, tag) drawn for one kind, the leading tower as reference."""
-    return [(LEAD, LEAD)] + [((kind, t), t) for t in THRESHOLDS]
+    return [(LEAD, LEAD)] + [((kind, t), t) for t in tags]
 
 
 def cut_bins(kind, tag, step):
@@ -146,7 +147,7 @@ def plot_example(emb, mb, path, pdf):
     plt.close(fig)
 
 
-def plot_fake_vs_real(emb, mb, r, rows, kind, path, pdf):
+def plot_fake_vs_real(emb, mb, r, rows, kind, path, pdf, tags=tuple(THRESHOLDS)):
     hep.style.use("ATLAS")
     height = 6.4 * len(rows) + 2.2
     fig, axes = plt.subplots(len(rows), len(CENT20), figsize=(30, height), sharex=True, sharey=True)
@@ -155,7 +156,7 @@ def plot_fake_vs_real(emb, mb, r, rows, kind, path, pdf):
         for ax, c in zip(row, CENT20):
             k = (r, c, win)
             n = mb[LEAD][k][0].sum()
-            for var, tag in curves(kind) if n >= MIN_DRAW else ():
+            for var, tag in curves(kind, tags) if n >= MIN_DRAW else ():
                 draw_cuts(ax, emb[var][k], mb[var][k], kind, tag, SLICES[rows][4])
             draw_goal(ax)
             ax.text(0.04, 0.96, rf"Jet $p_{{T}}$: {win[0]}–{win[1]} GeV", transform=ax.transAxes, ha="left", va="top", fontsize=FS_GRID)
@@ -289,7 +290,8 @@ def main():
         for r in RADII:
             for rows, (name, *_) in SLICES.items():
                 end = f"{name}_{r}.png"
-                tasks += [pool.submit(plot_fake_vs_real, emb, mb, r, rows, "SumPt", eff / f"H1_fake_vs_real_sum{end}", args.pdf),
+                tasks += [pool.submit(plot_fake_vs_real, emb, mb, r, rows, "SumPt", eff / f"H1_two_variables{end}", args.pdf, (T_SHOW,)),
+                          pool.submit(plot_fake_vs_real, emb, mb, r, rows, "SumPt", eff / f"H1_fake_vs_real_sum{end}", args.pdf),
                           pool.submit(plot_fake_vs_real, emb, mb, r, rows, "SumFrac", eff / f"H2_fake_vs_real_frac{end}", args.pdf),
                           pool.submit(plot_fakes_at_target, emb, mb, r, rows, eff / f"H3_fakes_at_95{end}", args.pdf),
                           pool.submit(plot_sum_spectra, emb, mb, cone, pp, r, rows, args.output_dir / f"spectra/H4_hard_sum{end}", args.pdf),
