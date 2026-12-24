@@ -7,9 +7,12 @@ minimum-bias HIJING events, calibrated and cut like the jets. Jets: iterative UE
 as in plot_jet_lead_tower.py. Errors are statistical.
 
 Outputs, under --output-dir (<r> = r02, r03; rows: calibrated jet pT slices, columns: centrality classes):
+  efficiency/H1_example_r02.png             one panel of H1 (EXAMPLE) to explain it: only the leading tower and S(T_SHOW), with
+                                            the cut value at each point
   efficiency/H1_fake_vs_real_sum_<r>.png    share of MB HIJING jets kept vs share of real jets kept, for a cut on the leading
-                                            tower and on S(T), T = 1, 1.5, 2, 3 GeV; the dot is the loosest cut (one tower >= T)
-  efficiency/H2_fake_vs_real_frac_<r>.png   the same for a cut on S(T) / raw jet pT
+                                            tower and on S(T), T = 1, 1.5, 2, 3 GeV. One point per cut value: every 1 GeV (2 GeV
+                                            in high_pt), from T on for S(T) (the loosest cut, one tower >= T)
+  efficiency/H2_fake_vs_real_frac_<r>.png   the same for a cut on S(T) / raw jet pT, every FRAC_STEP from the loosest cut on
   efficiency/H3_fakes_at_95_<r>.png         share of MB HIJING jets kept where 95 % of the real jets are kept, all variables; a
                                             variable is missing where fewer than 95 % of the real jets have a tower >= T
   spectra/H4_hard_sum_<r>.png               S(T_SHOW) per jet; the jets with S = 0 count in the normalization but are not drawn
@@ -49,10 +52,12 @@ THRESHOLDS = {"t1": 1, "t1p5": 1.5, "t2": 2, "t3": 3}       # T [GeV], tags of J
 T_SHOW = "t2"                                               # T of H4 and H5
 KINDS = {"SumPt": r"$S$", "SumFrac": r"$S/p_{T}^{\mathrm{raw}}$", "N": r"$N$"}
 LEAD = "lead"
+EXAMPLE = ("r02", (0, 20), (15, 20))                        # radius, centrality class and pT slice of H1_example
 GOAL = 0.4                                                  # stopping rule: fakes kept at TARGET_EFF must get below this
 CSV_EFFS = (0.95, 0.90, 0.80)
-# pT slices: file name part, and for H4 and H5 the end of the S axis, the tick step, the bin width and the step of the cut [GeV]
+# pT slices: file name part, and for H4 and H5 the end of the S axis, the tick step, the bin width and the step of the cut [GeV] (the step also for H1)
 SLICES = {GRID_WINDOWS: ("", 17, 4, 1, 1.0), HIGH_WINDOWS: ("_high_pt", 42, 10, 2, 2.0)}
+FRAC_BIN, FRAC_STEP = 0.01, 0.1                             # S / raw jet pT: axis of Jet-JES, step of the cut in H2
 VAR_COLOR = {LEAD: "black", "t1": "#56b4e9", "t1p5": "#0072b2", "t2": "#d55e00", "t3": "#cc79a7"}
 VAR_MARKER = {LEAD: "*", "t1": "o", "t1p5": "s", "t2": "^", "t3": "D"}
 
@@ -93,6 +98,54 @@ def curves(kind):
     return [(LEAD, LEAD)] + [((kind, t), t) for t in THRESHOLDS]
 
 
+def cut_bins(kind, tag, step):
+    """Bin edges of the cuts drawn in H1 and H2: every step [GeV] from T on (leading tower: from one step on), or for
+    S / raw jet pT the loosest cut and then every FRAC_STEP."""
+    if tag != LEAD and kind == "SumFrac":
+        return np.append(1, np.arange(1, round(1 / FRAC_STEP) + 1) * round(FRAC_STEP / FRAC_BIN))
+    return np.arange(round((step if tag == LEAD else THRESHOLDS[tag]) / T_BIN), 300, round(step / T_BIN))
+
+
+def draw_goal(ax):
+    ax.plot([0, 1], [0, 1], color="gray", lw=1.5, ls="--", label="No separation")
+    ax.plot([TARGET_EFF] * 2, [0, GOAL], color="#1b7837", lw=7, solid_capstyle="butt", label=f"Goal: at most {100 * GOAL:.0f}%\nat {100 * TARGET_EFF:.0f}% real")
+
+
+def draw_cuts(ax, real, fake, kind, tag, step):
+    """One variable in H1 or H2, one point per cut. Returns the bin edges of the cuts and the shares of real and fake jets kept."""
+    bins = cut_bins(kind, tag, step)
+    (er, dr), (ef, df) = efficiency(real), efficiency(fake)
+    ax.errorbar(er[bins], ef[bins], df[bins], dr[bins], fmt=VAR_MARKER[tag], color=VAR_COLOR[tag], ms=19 if tag == LEAD else 11, elinewidth=1.8,
+                label=var_label(kind, tag), zorder=2 if tag == LEAD else 3)
+    return bins, er[bins], ef[bins]
+
+
+def plot_example(emb, mb, path, pdf):
+    hep.style.use("ATLAS")
+    fig, ax = plt.subplots(figsize=(15, 9.6))
+    fig.subplots_adjust(left=0.085, right=0.655, top=0.93, bottom=0.105)
+    r, c, win = EXAMPLE
+    step = SLICES[GRID_WINDOWS][4]
+    # cut values: leading tower to the upper left of its points, S to the lower right
+    for var, tag, offset, ha, va in ((LEAD, LEAD, (-13, 9), "right", "bottom"), (("SumPt", T_SHOW), T_SHOW, (11, -7), "left", "top")):
+        for b, x, y in zip(*draw_cuts(ax, emb[var][EXAMPLE], mb[var][EXAMPLE], "SumPt", tag, step)):
+            if x > 0.5:
+                ax.annotate(rf"$\geq {b * T_BIN:g}$", (x, y), offset, textcoords="offset points", ha=ha, va=va, fontsize=FS, color=VAR_COLOR[tag],
+                            bbox={"fc": "white", "ec": "none", "pad": 1})
+    draw_goal(ax)
+    ax.annotate("Harder cut", (0.60, 0.62), (0.80, 0.90), ha="center", va="center", fontsize=FS + 1, color="gray", arrowprops={"arrowstyle": "->", "color": "gray", "lw": 2})
+    ax.set_xlim(0.48, 1.04)
+    ax.set_ylim(0, 1.1)
+    ax.set_yticks(np.arange(0, 1.01, 0.2))
+    ax.tick_params(labelsize=FS)
+    ax.set_title(rf"HIJING: {c[0]}–{c[1]}%, jet $p_{{T}}$: {win[0]}–{win[1]} GeV", fontsize=FS + 3, pad=10)
+    ax.set_xlabel("Fraction of real jets kept", fontsize=FS + 1)
+    ax.set_ylabel("Fraction of MB HIJING jets kept", fontsize=FS + 1)
+    info_column(fig, ax, 0.675, r, "Calibrated jet $p_{T}$\nReal: PYTHIA8 + HIJING,\n    matched jets\nNumbers: cut in GeV", FS_ROW)
+    save_fig(fig, path, pdf, dpi=150)
+    plt.close(fig)
+
+
 def plot_fake_vs_real(emb, mb, r, rows, kind, path, pdf):
     hep.style.use("ATLAS")
     height = 6.4 * len(rows) + 2.2
@@ -103,12 +156,8 @@ def plot_fake_vs_real(emb, mb, r, rows, kind, path, pdf):
             k = (r, c, win)
             n = mb[LEAD][k][0].sum()
             for var, tag in curves(kind) if n >= MIN_DRAW else ():
-                er, _, ef, _ = scan(emb[var][k], mb[var][k])
-                ax.plot(er, ef, color=VAR_COLOR[tag], lw=4 if tag == LEAD else 2.5, label=var_label(kind, tag), zorder=2 if tag == LEAD else 3)
-                if tag != LEAD:
-                    ax.plot(er[0], ef[0], "o", color=VAR_COLOR[tag], ms=11, zorder=4)
-            ax.plot([0, 1], [0, 1], color="gray", lw=1.5, ls="--", label="No separation")
-            ax.plot([TARGET_EFF] * 2, [0, GOAL], color="#1b7837", lw=7, solid_capstyle="butt", label=f"Goal: at most {100 * GOAL:.0f}%\nat {100 * TARGET_EFF:.0f}% real")
+                draw_cuts(ax, emb[var][k], mb[var][k], kind, tag, SLICES[rows][4])
+            draw_goal(ax)
             ax.text(0.04, 0.96, rf"Jet $p_{{T}}$: {win[0]}–{win[1]} GeV", transform=ax.transAxes, ha="left", va="top", fontsize=FS_GRID)
             ax.text(0.04, 0.86, f"MB HIJING: {short(n)} jets", transform=ax.transAxes, ha="left", va="top", fontsize=FS_GRID - 2, color=FAKE_TEXT)
             if n < MIN_DRAW:
@@ -123,7 +172,8 @@ def plot_fake_vs_real(emb, mb, r, rows, kind, path, pdf):
         ax.set_title(f"HIJING: {c[0]}–{c[1]}%", fontsize=FS_GRID + 2, pad=12)
     for ax in axes[-1]:
         ax.set_xlabel("Fraction of real jets kept", fontsize=FS_GRID - 1)
-    info_column(fig, axes[0][0], 0.807, r, "Calibrated jet $p_{T}$\nReal: PYTHIA8 + HIJING,\n    matched jets", FS_GRID)
+    steps = f"One point per cut,\n    every {SLICES[rows][4]:g} GeV" + (rf" (${{S/p_{{T}}^{{\mathrm{{raw}}}}}}$: {FRAC_STEP:g})" if kind == "SumFrac" else "")
+    info_column(fig, axes[0][0], 0.807, r, f"Calibrated jet $p_{{T}}$\nReal: PYTHIA8 + HIJING,\n    matched jets\n{steps}", FS_GRID)
     save_fig(fig, path, pdf, dpi=130)
     plt.close(fig)
 
@@ -234,7 +284,8 @@ def main():
         cone, pp = {show: cone.result()}, {show: pp.result()}
 
         write_csv(emb, mb, args.output_dir / "csv/fakes_at_real_eff.csv")
-        eff, tasks = args.output_dir / "efficiency", []
+        eff = args.output_dir / "efficiency"
+        tasks = [pool.submit(plot_example, emb, mb, eff / "H1_example_r02.png", args.pdf)]
         for r in RADII:
             for rows, (name, *_) in SLICES.items():
                 end = f"{name}_{r}.png"
